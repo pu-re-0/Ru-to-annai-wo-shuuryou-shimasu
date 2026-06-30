@@ -1,0 +1,17 @@
+仮想環境作成
+python -m venv .venv
+仮想環境有効化
+.venv\Scripts\Activate.ps1
+終了
+deactivate
+
+インストール済みパッケージを記録
+pip freeze > requirements.txt
+再現
+pip install -r requirements.txt
+
+Python インタプリタとして .venv を選ぶ
+Ctrl + Shift + P　Python: Select Interpreter
+
+venv フォルダは通常 Git 管理しない
+.gitignore に.venv フォルダを追加
