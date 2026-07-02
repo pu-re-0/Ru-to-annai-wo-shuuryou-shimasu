@@ -10,7 +10,25 @@
 ## 設計メモ
 
 - `docs/guided_search_plan.md`: guided search の現在設計
-- `docs/cpp_search_migration_plan.md`: C++探索移行計画
+- `docs/cpp_search_plan.md`: C++探索実装メモ
+- `docs/testing_environment.md`: Windows/WSL のテスト環境整理
+
+## テスト環境
+
+環境診断:
+
+```text
+python3 tools/check_test_env.py
+```
+
+WSL 側で全体テスト:
+
+```text
+scripts/setup_wsl_venv.sh
+scripts/test_wsl.sh
+```
+
+テストは WSL の `.venv-wsl/` を標準にします。詳細は `docs/testing_environment.md` を参照してください。
 
 ## C++探索プロトタイプ
 
@@ -28,6 +46,27 @@ Python版との比較:
 .venv/Scripts/python.exe tools/compare_cpp_search.py --depth 3 --time 2.0
 ```
 
+C++探索の nodes/ns ベンチ:
+
+```text
+.venv-wsl/bin/python tools/benchmark_cpp_nodes.py --depth 5 --warmups 2 --repeats 9
+.venv-wsl/bin/python tools/benchmark_cpp_nodes.py --depth 6 --warmups 1 --repeats 5 --csv cpp_nodes.csv
+```
+
+WindowsのVSCodeターミナルから実行する場合:
+
+```text
+tools\benchmark_cpp_nodes.bat --depth 5 --warmups 2 --repeats 9
+tools\benchmark_cpp_nodes.bat --depth 6 --warmups 1 --repeats 5 --csv cpp_nodes.csv
+```
+
+C++評価値の確認:
+
+```text
+.venv-wsl/bin/python tools/check_cpp_eval.py --random-games 20 --plies 80
+.venv-wsl/bin/python tools/check_cpp_eval.py --position "startpos moves 7g7f 3c3d"
+```
+
 USIからC++ backendを使う:
 
 ```text
@@ -39,6 +78,7 @@ go depth 3
 `SearchBackend cpp` ではC++探索プロセスを常駐させ、複数回の `go` で再利用します。
 
 対局用の `run_engine.bat` は `RUTO_SEARCH_BACKEND=cpp` を設定して起動するため、通常対局ではC++ backendが既定になります。
+ShogiHome / 将棋所には、この `run_engine.bat` を USI エンジンとして登録してください。
 GUI側で切り替える場合は、エンジン設定の `SearchBackend` を `python` または `cpp` に変更してください。
 時間制御付きの `go btime ... wtime ...` では、Python adapterがC++側へ `movetime` を渡します。
 C++側は iterative deepening で、時間内に完了した最後のdepthの最善手を返します。

@@ -86,7 +86,7 @@ def _time_control_limit(
 
     remaining_ms = max(0, remaining_ms)
     base_ms = remaining_ms // TIME_DIVISOR
-    extra_ms = int(increment_ms * 0.8 + byoyomi_ms * 0.8)
+    extra_ms = int(increment_ms * 0.9 + byoyomi_ms * 0.9)
     planned_ms = base_ms + extra_ms
     cap_ms = max(1000, remaining_ms // 5 + extra_ms)
 

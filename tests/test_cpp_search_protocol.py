@@ -67,11 +67,11 @@ class CppSearchProtocolTest(unittest.TestCase):
         self.assertEqual(depth_two.returncode, 0, depth_two.stderr)
         self.assertIn("info depth 2", depth_two.stdout)
 
-        depth_one_nodes = re.search(r"nodes (\d+)", depth_one.stdout)
-        depth_two_nodes = re.search(r"nodes (\d+)", depth_two.stdout)
-        self.assertIsNotNone(depth_one_nodes, depth_one.stdout)
-        self.assertIsNotNone(depth_two_nodes, depth_two.stdout)
-        self.assertGreater(int(depth_two_nodes.group(1)), int(depth_one_nodes.group(1)))
+        depth_one_nodes = re.findall(r"nodes (\d+)", depth_one.stdout)
+        depth_two_nodes = re.findall(r"nodes (\d+)", depth_two.stdout)
+        self.assertTrue(depth_one_nodes, depth_one.stdout)
+        self.assertTrue(depth_two_nodes, depth_two.stdout)
+        self.assertGreater(int(depth_two_nodes[-1]), int(depth_one_nodes[-1]))
 
     def test_movetime_returns_completed_iterative_deepening_result(self) -> None:
         process = self.run_cpp_search([
@@ -82,10 +82,10 @@ class CppSearchProtocolTest(unittest.TestCase):
 
         self.assertEqual(process.returncode, 0, process.stderr)
         self.assertIn("bestmove", process.stdout)
-        depth = re.search(r"info depth (\d+)", process.stdout)
-        self.assertIsNotNone(depth, process.stdout)
-        self.assertGreaterEqual(int(depth.group(1)), 1)
-        self.assertLess(int(depth.group(1)), 16)
+        depths = re.findall(r"info depth (\d+)", process.stdout)
+        self.assertTrue(depths, process.stdout)
+        self.assertGreaterEqual(int(depths[-1]), 1)
+        self.assertLess(int(depths[-1]), 16)
 
     def test_rook_capture_smoke_position(self) -> None:
         process = self.run_cpp_search([
@@ -129,6 +129,16 @@ class CppSearchProtocolTest(unittest.TestCase):
         self.assertEqual(process.returncode, 0, process.stderr)
         self.assertIn("score cp 0", process.stdout)
         self.assertIn("bestmove 3a2b", process.stdout)
+
+    def test_mate_in_one_is_scored_as_decisive(self) -> None:
+        process = self.run_cpp_search([
+            "position sfen 4k4/4G4/4R4/9/9/9/9/9/4K4 b - 1",
+            "go depth 1",
+            "quit",
+        ])
+
+        self.assertEqual(process.returncode, 0, process.stderr)
+        self.assertIn("score cp 100000000", process.stdout)
 
     def test_debug_moves_generates_startpos_moves(self) -> None:
         process = self.run_cpp_search([
@@ -213,6 +223,8 @@ class CppSearchProtocolTest(unittest.TestCase):
             "startpos moves 7g7f 3c3d 8h2b+": 1900,
             "startpos moves 7g7f 3c3d 8h2b+ 3a2b B*5e": 0,
             "sfen 4k4/9/9/9/9/9/9/4p4/4R4 b - 1": 900,
+            "sfen 4k4/9/9/9/9/9/9/9/4+R3K b - 1": 1300,
+            "sfen 4k4/9/9/9/9/9/9/9/4K4 b RBGSNLP 1": 3600,
         }
 
         for position, expected in cases.items():
@@ -227,7 +239,6 @@ class CppSearchProtocolTest(unittest.TestCase):
                 match = re.search(r"info string eval (-?\d+)", process.stdout)
                 self.assertIsNotNone(match, process.stdout)
                 self.assertEqual(int(match.group(1)), expected)
-
 
 if __name__ == "__main__":
     unittest.main()

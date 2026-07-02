@@ -9,6 +9,9 @@ namespace ruto {
 
 constexpr int MaxMoves = 640;
 
+class Searcher;
+class MovePicker;
+
 enum Color : std::uint8_t {
     Black = 0,
     White = 1,
@@ -100,6 +103,30 @@ struct UndoState {
     int material_score = 0;
 };
 
+#ifdef RUTO_SEARCH_PROFILE
+struct MovegenProfile {
+    long long legal_calls = 0;
+    long long pseudo_calls = 0;
+    long long pseudo_ns = 0;
+    long long pseudo_moves = 0;
+    long long legal_moves = 0;
+    long long king_safety_calls = 0;
+    long long king_safety_ns = 0;
+    long long candidate_fast_calls = 0;
+    long long candidate_fast_ns = 0;
+    long long candidate_full_calls = 0;
+    long long candidate_full_ns = 0;
+    long long drop_generation_calls = 0;
+    long long drop_generation_ns = 0;
+    long long pawn_drop_mate_calls = 0;
+    long long pawn_drop_mate_ns = 0;
+    long long pawn_drop_mate_recursive_calls = 0;
+};
+
+void reset_movegen_profile();
+const MovegenProfile& movegen_profile();
+#endif
+
 class Position {
 public:
     Position();
@@ -120,6 +147,9 @@ public:
     Color side_to_move() const { return side_to_move_; }
 
 private:
+    friend class Searcher;
+    friend class MovePicker;
+
     struct KingSafety {
         bool in_check = false;
         std::array<bool, 81> pinned{};
