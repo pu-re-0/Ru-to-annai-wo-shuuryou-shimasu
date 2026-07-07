@@ -35,6 +35,8 @@ enum PieceType : std::uint8_t {
     PromRook = 14,
 };
 
+// 盤上の駒は色と種類を1バイトに詰めて保持する。
+// 上位4bitを色、下位4bitを駒種にすることで配列コピーを軽くしている。
 struct Piece {
     std::uint8_t code = 0;
 
@@ -56,6 +58,7 @@ struct Piece {
     }
 };
 
+// from/toは0..80の盤内インデックス。drop_typeがEmpty以外なら持ち駒打ち。
 struct Move {
     std::int8_t from;
     std::int8_t to;
@@ -72,6 +75,7 @@ struct Move {
     bool is_drop() const { return drop_type != Empty; }
 };
 
+// 探索中に大量に作るため、std::vectorではなく固定長配列で手リストを持つ。
 struct MoveList {
     std::array<Move, MaxMoves> moves;
     int count;
@@ -91,6 +95,7 @@ struct MoveList {
     const Move* end() const { return moves.data() + count; }
 };
 
+// make_moveで変更した状態をunmake_moveで戻すための退避データ。
 struct UndoState {
     Piece from_piece{};
     Piece to_piece{};
@@ -101,9 +106,11 @@ struct UndoState {
     std::int8_t black_king_square = -1;
     std::int8_t white_king_square = -1;
     int material_score = 0;
+    std::uint64_t hash_key = 0;
 };
 
 #ifdef RUTO_SEARCH_PROFILE
+// 合法手生成のどこに時間がかかっているかを見るための計測値。
 struct MovegenProfile {
     long long legal_calls = 0;
     long long pseudo_calls = 0;
@@ -150,24 +157,32 @@ private:
     friend class Searcher;
     friend class MovePicker;
 
+    // 王手状態とピンされている駒をまとめて返し、合法手判定を高速化する。
     struct KingSafety {
         bool in_check = false;
         std::array<bool, 81> pinned{};
     };
 
+    // 盤はSFEN/USIの9x9をrank*9+fileで一次元化して持つ。
     std::array<Piece, 81> board_{};
+    // 持ち駒は歩,香,桂,銀,金,角,飛の順。王は持ち駒にならない。
     std::array<std::uint8_t, 8> black_hand_{};
     std::array<std::uint8_t, 8> white_hand_{};
     Color side_to_move_ = Black;
     std::int8_t black_king_square_ = -1;
     std::int8_t white_king_square_ = -1;
     int material_score_ = 0;
+    // 局面ハッシュは探索の置換表で同一局面を見つけるために使う。
+    std::uint64_t hash_key_ = 0;
 
+    // 入出力・盤面初期化。
     void clear();
+    void refresh_hash_key();
     bool parse_board(const std::string& board_part);
     bool parse_hands(const std::string& hand_part);
     bool apply_normal_move(const std::string& move);
     bool apply_drop_move(const std::string& move);
+    // 指し手生成。疑似合法手を作ってから王手放置などを取り除く。
     void add_step_move(MoveList& moves, int from, int file_delta,
                        int rank_delta) const;
     void add_slide_moves(MoveList& moves, int from, int file_delta,
@@ -176,6 +191,7 @@ private:
                                           int to) const;
     void add_drop_moves(MoveList& moves) const;
     MoveList generate_legal_moves(bool enforce_pawn_drop_mate);
+    // 反則・王手・攻撃判定。
     bool is_legal_candidate(const Move& move, bool enforce_pawn_drop_mate);
     bool is_legal_candidate_fast(const Move& move, bool enforce_pawn_drop_mate,
                                  const std::array<bool, 81>& pinned);
@@ -197,6 +213,7 @@ private:
     bool is_promotion_zone(Color color, int square) const;
     bool is_inside(int file, int rank) const;
 
+    // USI/SFEN表記と内部表現の変換。
     int square_from_usi(const std::string& square) const;
     std::string square_to_usi(int square) const;
     int hand_index(PieceType type) const;

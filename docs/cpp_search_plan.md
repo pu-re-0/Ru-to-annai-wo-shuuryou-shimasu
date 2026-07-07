@@ -1,327 +1,46 @@
-# C++探索実装メモ
+# C++探索プラン
 
-## 現在の位置づけ
+C++探索は Python USI engine の高速な標準探索 backend。
+Python 側は USI 入出力、時間配分、USI option、guided search、fallback を担当する。
+C++ 側は SFEN/USI move 読み込み、合法手生成、material 評価、反復深化、negamax + alpha-beta、move ordering、置換表を担当する。
 
-C++探索は、Python版通常探索の高速なバックエンドとして使う。
+詳細な実装リファレンスは `docs/cpp_search_reference.md` を読む。
 
-Python側は引き続き以下を担当する。
+## 現在の探索
 
-- USIエンジンとしての入出力
-- `go btime/wtime/byoyomi/movetime/depth/infinite` の時間配分
-- `SearchBackend` / `CppSearchPath` などのUSIオプション
-- guided search、モデル読み込み、特徴量エンコード
-- C++探索失敗時のPython探索フォールバック
-
-C++側は標準探索だけを担当する。
-
-- SFEN / USI move の読み込み
-- 合法手生成
-- material評価
 - 反復深化
 - negamax + alpha-beta
+- material 評価
+- lazy legal `MovePicker`
+- previous iteration best / TT best / capture / promotion / killer / history ordering
+- 固定サイズの置換表
+- 増分 Zobrist hash
 - `movetime` による時間停止
-- `info ...` と `bestmove ...` の出力
 
-Mate Attraction / PhiOpen 系のroot ordering実験は標準探索から外し、`old/` に退避済み。
+## 未実装
 
-## ファイル構成
-
-```text
-cpp/
-  Makefile
-  main.cpp       標準入力プロトコル、debugコマンド、探索呼び出し
-  position.hpp   局面、駒、手、UndoState、MoveList
-  position_common.hpp  小さい共通ヘルパ
-  position.cpp   局面初期化、make/unmake、material差分、駒価値
-  position_io.cpp   SFEN/USI読み込み、USI move文字列変換
-  position_movegen.cpp   擬似合法手生成、合法手フィルタ、打ち歩詰め判定
-  position_attack.cpp   王手判定、利き判定、ピン判定、玉位置参照
-  move_ordering.hpp  MovePicker / ScoredMove
-  move_ordering.cpp  previous best、捕獲、成り、killerの探索順スコア
-  search.hpp     SearchResult / Searcher
-  search.cpp     反復深化 negamax + alpha-beta
-```
-
-Python接続側:
-
-```text
-engine/cpp_search.py   cpp_search常駐プロセスのadapter
-main.py                USIのSearchBackend=cppからCppSearcherを呼ぶ
-```
-
-検証・ベンチ:
-
-```text
-tests/test_cpp_search_protocol.py   C++バイナリ単体プロトコル
-tests/test_cpp_search_adapter.py    Python adapter
-tests/test_usi_protocol.py          main.pyのUSI経路
-tools/compare_cpp_search.py         Python探索とC++探索の比較
-tools/benchmark_cpp_nodes.py        C++探索のnodes/nsベンチ
-```
-
-## C++バイナリのプロトコル
-
-`cpp_search` は標準入力からUSI風の最小コマンドを読む。
-
-対応コマンド:
-
-```text
-usi
-isready
-position startpos
-position startpos moves 7g7f 3c3d
-position sfen <board> <side> <hand> <move_number>
-go depth N
-go depth N movetime M
-debug eval
-debug moves
-setoption ...
-quit
-```
-
-`setoption` は現在のC++標準探索では何もしない。Python adapterやGUI経路から送られても壊れないように無視する。
-
-出力例:
-
-```text
-info depth 3 score cp 200 nodes 1568 time 1 pv 7g7f
-bestmove 7g7f
-```
-
-現在のPVはrootのbestmoveのみ。full PV復元は未実装。
-
-## 探索
-
-`cpp/search.cpp` の `Searcher` が担当する。
-
-現在の探索:
-
-- depth 1から指定depthまでの反復深化
-- rootでも内部nodeでも同じ `negamax`
-- alpha-beta pruning
-- leaf評価は手番側から見た `material_score()`
-- 合法手なし局面は詰み負けとして `-MATE_SCORE` を返す
-- rootの1手詰みはdepth 1でも `MATE_SCORE` として扱う
-- `movetime` 指定時は一定ノードごとに時間確認
-- 時間切れ時は探索中depthを捨て、完了済みの最後のdepthを返す
-- `nodes` は完了済みdepthの累積値として出す
-
-時間確認は毎nodeではなく `TIME_CHECK_INTERVAL = 2048` ごとのcountdown方式。
-探索速度を落とさないため、現時点ではnodeごとの時計確認やログ出力は入れない。
-
-未実装:
-
-- transposition table
-- TT best move ordering
-- capture / promotion ordering
-- killer move
 - quiescence search
 - mate distance pruning
-- full PV復元
-- repetition判定
+- full PV 復元
+- repetition 判定
+- 王手 ordering
+- 王手 / evasion 専用生成
 
-## 局面表現
-
-`cpp/position.hpp` と `cpp/position*.cpp` が担当する。
-
-現在の表現:
-
-- 盤面は `std::array<Piece, 81>`
-- `Piece` は packed `uint8_t code`
-- 持ち駒は先後それぞれ `std::array<uint8_t, 8>`
-- 玉位置は `black_king_square_` / `white_king_square_` にキャッシュ
-- materialは `material_score_` として局面に保持
-- 探索中は `make_move()` / `unmake_move()` と `UndoState` で戻す
-- 手リストは固定長 `MoveList`
-
-速度上の方針:
-
-- 探索nodeで `std::vector<Move>` を作らない
-- `Position` コピーはrootや特殊判定以外では避ける
-- `make_move()` は探索向けに直接盤面と差分情報を更新する
-- 王手判定は玉位置キャッシュを使う
-
-## 合法手生成
-
-実装済み:
-
-- 歩、香、桂、銀、金、角、飛、王
-- 成り手
-- 持ち駒からの打ち手
-- 王手放置除外
-- 二歩除外
-- 行き所のない駒除外
-- 打ち歩詰め除外
-- 強制成り
-- pinを使った非王手時の高速合法手フィルタ
-
-合法手生成の流れ:
-
-```text
-generate_pseudo_legal_moves()
-  -> king_safety(side_to_move)
-  -> 王手中なら is_legal_candidate()
-  -> 非王手なら is_legal_candidate_fast()
-  -> legal MoveList
-```
-
-非王手時はpin情報で多くの手を軽く通す。
-王手中や王移動、打ち歩詰め判定では必要に応じて重い確認を行う。
-
-## Python adapter
-
-`engine/cpp_search.py` の `CppSearcher` がC++探索プロセスを常駐させる。
-
-責務:
-
-- C++バイナリの起動コマンド決定
-- `position sfen ...` と `go depth ... movetime ...` の送信
-- `info` と `bestmove` の解析
-- `SearchInfo` callbackへの変換
-- illegal bestmove / timeout / process failure の検出
-- 失敗時にPython版 `Searcher` へフォールバック
-
-既定コマンド:
-
-- Unix/WSL: `cpp/cpp_search`
-- Windows: `cpp/cpp_search.exe` があれば直接起動
-- Windowsでexeがない場合: `wsl.exe bash -lc "cd .../cpp && ./cpp_search"`
-
-`SearchBackend cpp` では同じ `CppSearcher` を再利用するため、複数回の `go` でプロセス起動コストを払わない。
-
-## ビルド
-
-```text
-cd cpp
-make
-```
-
-現在の `Makefile` は単純な `g++` ビルド。
-
-```text
-g++ -std=c++17 -O3 -Wall -Wextra -pedantic -o cpp_search \
-    main.cpp position.cpp position_io.cpp position_movegen.cpp position_attack.cpp \
-    move_ordering.cpp search.cpp
-```
-
-## 実行例
-
-C++単体:
-
-```text
-cd cpp
-printf 'position startpos\ngo depth 3\nquit\n' | ./cpp_search
-```
-
-Python USI経路:
-
-```text
-setoption name SearchBackend value cpp
-position startpos
-go depth 3
-```
-
-対局用:
-
-```text
-run_engine.bat
-```
-
-`run_engine.bat` は `RUTO_SEARCH_BACKEND=cpp` を設定して `main.py` を起動する。
-
-## ベンチマーク
-
-Python版との比較:
-
-```text
-.venv-wsl/bin/python tools/compare_cpp_search.py --depth 3 --time 2.0
-```
-
-C++探索単体のnodes/ns:
-
-```text
-.venv-wsl/bin/python tools/benchmark_cpp_nodes.py --depth 5 --warmups 2 --repeats 9
-.venv-wsl/bin/python tools/benchmark_cpp_nodes.py --depth 6 --warmups 1 --repeats 5 --csv cpp_nodes.csv
-```
-
-`benchmark_cpp_nodes.py` は `cpp_search` を常駐起動し、`go` ごとのwall-clockを `perf_counter_ns()` で測る。
-プロセス起動時間は測定に含めない。
-
-直近の目安:
-
-```text
-depth 5 aggregate: 約17.0M nodes/sec
-depth 6 aggregate: 約12.8M nodes/sec
-```
-
-局面によりNPSは大きく変わる。
-特に王手局面・持ち駒多数局面・合法手生成の重い局面では固定費が目立つ。
-
-## テスト
-
-C++単体:
-
-```text
-.venv-wsl/bin/python -m unittest tests.test_cpp_search_protocol
-```
-
-全体:
-
-```text
-.venv-wsl/bin/python -m unittest discover tests
-```
-
-現在の主な確認範囲:
-
-- C++バイナリの `usi` / `isready`
-- `position` と `go depth`
-- `movetime` 付き反復深化
-- 合法手生成の基本
-- 二歩、行き所のない駒、打ち歩詰め、pin、強制成り
-- material評価
-- Python adapterのプロトコル解析
-- C++失敗時のPython fallback
-- `main.py` のUSI経路
-
-## 次に足す候補
+## 次の候補
 
 優先度が高い順:
 
-1. C++側 move ordering
-   - capture first
-   - promotion first
-   - 将来のTT best move用の入口
-2. transposition table
-   - Zobrist hash
-   - depth / score / bound / bestmove
-   - 反復深化で浅い結果を深い探索に活かす
-3. full PV復元
-   - `info pv` をroot bestmoveだけでなく複数手にする
+1. quiescence search
+2. 王手 / evasion 専用生成
+3. full PV 復元
 4. mate distance
-   - 詰みスコアに手数差を入れて、短い詰みと長い詰みを区別する
-5. 王手中専用の合法手生成
-   - 全疑似合法手からのフィルタを減らす
-6. guided searchとの連携
-   - verify探索だけC++ backendへ寄せる
+5. repetition 判定
+6. TT の table size / replace policy / generation policy 再測定
+7. guided search の verify 探索を C++ backend へ寄せる
 
-避けること:
+## 守る方針
 
-- 手生成ホットパスで不要な動的確保を増やす
-- 毎nodeの時計確認や文字列処理を増やす
-- Python版探索を消して比較・fallback手段を失う
-- 実験的なroot orderingを標準探索に再混入させる
-
-## old に退避したもの
-
-以下は標準探索から外して `old/` に退避済み。
-
-```text
-old/cpp/mate_attraction.*
-old/tools/benchmark_cpp_ordering.py
-old/tools/inspect_cpp_ordering.py
-old/tools/audit_opening_ordering.py
-old/tools/benchmark_opening_pruning.py
-old/docs/mate_attraction_ordering_tuning_log.md
-```
-
-必要になった場合は、標準探索へ直接戻す前に別ブランチまたは別オプションとして再検証する。
+- 探索 hot path で不要な動的確保を増やさない。
+- 毎 node の時計確認や文字列処理を増やさない。
+- Python 版探索は比較・fallback 手段として残す。
+- 実験的な root ordering を標準探索に混ぜ直さない。

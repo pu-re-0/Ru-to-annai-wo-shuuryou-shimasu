@@ -51,11 +51,21 @@ WSL ERROR: UtilBindVsockAnyPort:307: socket failed 1
 python3 -m unittest tests.test_cpp_search_protocol
 ```
 
+C++ビルドと最小USI確認:
+
+```text
+make -C cpp
+printf 'usi\nisready\nposition startpos\ngo depth 1\nquit\n' | cpp/cpp_search
+```
+
 全体確認:
 
 ```text
 scripts/test_wsl.sh
 ```
+
+`python3 -m unittest discover -s tests` を直接実行する場合も、`cshogi` / `numpy` が必要です。
+依存が無い環境では Python adapter や `main.py` 経路のテストが import error で失敗します。
 
 Windows 側で `SearchBackend cpp` を使う場合、`cpp/cpp_search.exe` が無いと `wsl.exe` 経由で `cpp/cpp_search` を起動します。
 WSL が不安定な場合は、対局時だけ次のどちらかに寄せてください。

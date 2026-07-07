@@ -16,6 +16,7 @@ namespace {
 MovegenProfile movegen_profile_data;
 
 long long movegen_ns_since(std::chrono::steady_clock::time_point started) {
+    // プロファイル用に開始時刻からの経過ナノ秒を返す。
     return std::chrono::duration_cast<std::chrono::nanoseconds>(
         std::chrono::steady_clock::now() - started
     ).count();
@@ -38,6 +39,7 @@ MoveList Position::generate_pseudo_legal_moves() const {
 #endif
     MoveList moves;
 
+    // 自分の盤上駒を走査し、駒種ごとの利き方向へ候補手を追加する。
     for (int square = 0; square < 81; ++square) {
         const Piece piece = board_[square];
         if (piece.type() == Empty || piece.color() != side_to_move_) {
@@ -134,6 +136,7 @@ MoveList Position::generate_legal_moves(bool enforce_pawn_drop_mate) {
     ++movegen_profile_data.legal_calls;
 #endif
     MoveList legal_moves;
+    // まず王手放置などを含む疑似合法手を作り、後段で反則を落とす。
     const auto pseudo_moves = generate_pseudo_legal_moves();
 #ifdef RUTO_SEARCH_PROFILE
     const auto safety_started = std::chrono::steady_clock::now();
@@ -164,6 +167,7 @@ MoveList Position::generate_legal_moves(bool enforce_pawn_drop_mate) {
             ? is_legal_candidate(move, enforce_pawn_drop_mate)
             : is_legal_candidate_fast(move, enforce_pawn_drop_mate, safety.pinned);
 #endif
+        // 王手中は全手を実際に指して確認し、非王手時はピン情報で高速に判定する。
         if (legal) {
             legal_moves.push(move);
         }
@@ -176,6 +180,7 @@ MoveList Position::generate_legal_moves(bool enforce_pawn_drop_mate) {
 }
 
 bool Position::is_legal_candidate(const Move& move, bool enforce_pawn_drop_mate) {
+    // 厳密判定。実際に手を進め、指した側の王が取られていないか確認する。
     const Color mover = side_to_move_;
     if (!move.is_drop()) {
         if (move.to < 0 || move.to >= 81 || move.from < 0 || move.from >= 81) {
@@ -191,6 +196,7 @@ bool Position::is_legal_candidate(const Move& move, bool enforce_pawn_drop_mate)
             return false;
         }
         if (!move.promote && must_promote(moving.type(), moving.color(), move.to)) {
+            // 歩・香・桂が行き所のない段に進む場合は成りが必須。
             return false;
         }
         if (moving.type() == King) {
@@ -218,6 +224,7 @@ bool Position::is_legal_candidate(const Move& move, bool enforce_pawn_drop_mate)
 
 bool Position::is_legal_candidate_fast(const Move& move, bool enforce_pawn_drop_mate,
                                        const std::array<bool, 81>& pinned) {
+    // 非王手時向けの簡易判定。主に王の移動、一歩、ピン外しを確認する。
     if (move.is_drop()) {
         if (enforce_pawn_drop_mate && move.drop_type == Pawn && is_pawn_drop_mate(move)) {
             return false;
@@ -243,6 +250,7 @@ bool Position::is_legal_candidate_fast(const Move& move, bool enforce_pawn_drop_
 }
 
 bool Position::is_legal_king_move(const Move& move, Piece moving, Piece target) {
+    // 王の移動だけは移動後の王位置で敵の利きを確認する必要がある。
     if (move.is_drop() || move.from < 0 || move.from >= 81 ||
         move.to < 0 || move.to >= 81) {
         return false;
@@ -274,6 +282,7 @@ bool Position::is_legal_king_move(const Move& move, Piece moving, Piece target) 
 }
 
 bool Position::violates_drop_rules(const Move& move) const {
+    // 打ち歩詰め以外の持ち駒打ち反則を確認する。
     if (!move.is_drop() || move.to < 0 || move.to >= 81) {
         return true;
     }
@@ -293,6 +302,7 @@ bool Position::violates_drop_rules(const Move& move) const {
     }
 
     const int file = move.to % 9;
+    // 同じ筋に自分の未成歩がある歩打ちは二歩。
     for (int scan_rank = 0; scan_rank < 9; ++scan_rank) {
         const Piece piece = board_[scan_rank * 9 + file];
         if (piece.color() == side_to_move_ && piece.type() == Pawn) {
@@ -304,6 +314,7 @@ bool Position::violates_drop_rules(const Move& move) const {
 }
 
 bool Position::must_promote(PieceType type, Color color, int to) const {
+    // 次に動けなくなる段へ進む歩・香・桂は必ず成る。
     const int rank = to / 9;
     switch (type) {
         case Pawn:
@@ -317,6 +328,7 @@ bool Position::must_promote(PieceType type, Color color, int to) const {
 }
 
 bool Position::is_pawn_drop_mate(const Move& move) const {
+    // 打ち歩詰め判定。歩を打って王手になり、相手に合法手がなければ反則。
 #ifdef RUTO_SEARCH_PROFILE
     const auto pawn_drop_started = std::chrono::steady_clock::now();
     ++movegen_profile_data.pawn_drop_mate_calls;
@@ -365,6 +377,7 @@ bool Position::is_pawn_drop_mate(const Move& move) const {
 
 void Position::add_step_move(MoveList& moves, int from, int file_delta,
                              int rank_delta) const {
+    // 1マスだけ動く駒の候補手を追加する。
     const int file = from % 9;
     const int rank = from / 9;
     const int to_file = file + file_delta;
@@ -383,6 +396,7 @@ void Position::add_step_move(MoveList& moves, int from, int file_delta,
 
 void Position::add_slide_moves(MoveList& moves, int from, int file_delta,
                                int rank_delta) const {
+    // 飛・角・香のように一直線へ進む駒の候補手を追加する。
     int file = from % 9 + file_delta;
     int rank = from / 9 + rank_delta;
     while (is_inside(file, rank)) {
@@ -404,6 +418,7 @@ void Position::add_slide_moves(MoveList& moves, int from, int file_delta,
 
 void Position::add_move_with_optional_promotion(MoveList& moves, int from,
                                                 int to) const {
+    // 成れる手は不成と成りの両方を候補にし、成り必須なら成りだけにする。
     const Piece moving = board_[from];
     const bool promotion_available = can_promote(moving.type()) &&
         (is_promotion_zone(moving.color(), from) || is_promotion_zone(moving.color(), to));
@@ -424,6 +439,7 @@ void Position::add_drop_moves(MoveList& moves) const {
 #endif
     const auto& hand = side_to_move_ == Black ? black_hand_ : white_hand_;
     constexpr PieceType hand_types[] = {Pawn, Lance, Knight, Silver, Gold, Bishop, Rook};
+    // 持ち駒がなければ打つ手は存在しない。
     bool has_hand = false;
     for (int i = 0; i < 7; ++i) {
         if (hand[i] > 0) {
@@ -442,6 +458,7 @@ void Position::add_drop_moves(MoveList& moves) const {
     int empty_count = 0;
     bool pawn_file[9] = {};
 
+    // 空きマス一覧と二歩判定用の自歩の筋を先に集める。
     for (int square = 0; square < 81; ++square) {
         const Piece piece = board_[square];
         if (piece.type() == Empty) {
@@ -460,6 +477,7 @@ void Position::add_drop_moves(MoveList& moves) const {
         for (int j = 0; j < empty_count; ++j) {
             const int to = empty_squares[j];
             const int rank = to / 9;
+            // 行き所のない段への歩・香・桂打ちは候補から除外する。
             if ((type == Pawn || type == Lance) &&
                 ((side_to_move_ == Black && rank == 0) ||
                  (side_to_move_ == White && rank == 8))) {

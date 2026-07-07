@@ -7,6 +7,7 @@
 namespace ruto {
 
 Position::KingSafety Position::king_safety(Color color) const {
+    // 指定色の王が王手されているか、また王と敵飛び駒の間でピンされる自駒を調べる。
     KingSafety safety;
     const int king = king_square(color);
     if (king < 0) {
@@ -19,6 +20,7 @@ Position::KingSafety Position::king_safety(Color color) const {
     const int forward = attacker == Black ? -1 : 1;
 
     auto piece_at = [&](int file, int rank) -> Piece {
+        // 盤外は空駒として扱い、周辺マス確認を簡単にする。
         if (!is_inside(file, rank)) {
             return Piece{};
         }
@@ -27,6 +29,7 @@ Position::KingSafety Position::king_safety(Color color) const {
 
     auto has_attacker = [&](int attack_file_delta, int attack_rank_delta,
                             auto matches) -> bool {
+        // targetから逆算した位置に、条件に合う敵駒がいるかを見る。
         const Piece piece = piece_at(
             king_file - attack_file_delta,
             king_rank - attack_rank_delta
@@ -42,6 +45,7 @@ Position::KingSafety Position::king_safety(Color color) const {
     if (has_attacker(0, forward, [](PieceType type) { return type == Pawn; }) ||
         has_attacker(-1, forward * 2, [](PieceType type) { return type == Knight; }) ||
         has_attacker(1, forward * 2, [](PieceType type) { return type == Knight; })) {
+        // 歩と桂は特殊な近接利きなので個別に確認する。
         safety.in_check = true;
     }
 
@@ -101,6 +105,7 @@ Position::KingSafety Position::king_safety(Color color) const {
     };
 
     for (const auto& direction : directions) {
+        // 王から8方向へ伸ばし、敵の飛び駒による王手・ピンを同時に検出する。
         const int file_delta = direction[0];
         const int rank_delta = direction[1];
         int file = king_file + file_delta;
@@ -140,6 +145,7 @@ Position::KingSafety Position::king_safety(Color color) const {
 }
 
 bool Position::is_pinned_move_aligned(int from, int to, Color color) const {
+    // ピンされた駒は王と同じ直線上に残る移動だけ許される。
     const int king = king_square(color);
     if (king < 0) {
         return false;
@@ -177,6 +183,7 @@ bool Position::is_pinned_move_aligned(int from, int to, Color color) const {
 
 bool Position::is_pin_slider(PieceType type, Color attacker, int file_delta,
                              int rank_delta) const {
+    // その方向から王を狙える飛び駒かどうかを判定する。
     const bool diagonal = file_delta != 0 && rank_delta != 0;
     if (diagonal) {
         return type == Bishop || type == PromBishop;
@@ -191,6 +198,7 @@ bool Position::is_pin_slider(PieceType type, Color attacker, int file_delta,
 }
 
 bool Position::is_in_check(Color color) const {
+    // 王のマスが相手の利きに含まれるかを調べる。
     const int king = king_square(color);
     if (king < 0) {
         return false;
@@ -199,6 +207,7 @@ bool Position::is_in_check(Color color) const {
 }
 
 bool Position::is_square_attacked(int square, Color by_color) const {
+    // 任意のマスが指定色の駒から攻撃されているかを判定する。
     const int target_file = square % 9;
     const int target_rank = square / 9;
     const int forward = by_color == Black ? -1 : 1;
@@ -283,6 +292,7 @@ bool Position::is_square_attacked(int square, Color by_color) const {
     }
 
     auto scan = [&](int file_delta, int rank_delta) -> bool {
+        // 飛び駒は対象マスから各方向へ最初に見つかる駒だけを見ればよい。
         int file = target_file + file_delta;
         int rank = target_rank + rank_delta;
         while (is_inside(file, rank)) {
@@ -325,6 +335,7 @@ bool Position::is_square_attacked(int square, Color by_color) const {
 }
 
 bool Position::attacks_square_from(int from, Piece piece, int target) const {
+    // 指定した駒がfromからtargetへ利いているかを駒種別に判定する。
     const int forward = piece.color() == Black ? -1 : 1;
     switch (piece.type()) {
         case Pawn:
@@ -394,12 +405,14 @@ bool Position::attacks_square_from(int from, Piece piece, int target) const {
 }
 
 bool Position::attacks_step(int from, int target, int file_delta, int rank_delta) const {
+    // 1マス利きの駒が指定差分でtargetに届くかを見る。
     const int file = from % 9 + file_delta;
     const int rank = from / 9 + rank_delta;
     return is_inside(file, rank) && target == rank * 9 + file;
 }
 
 bool Position::attacks_slide(int from, int target, int file_delta, int rank_delta) const {
+    // 飛び利きは途中に駒があればそこで遮られる。
     int file = from % 9 + file_delta;
     int rank = from / 9 + rank_delta;
     while (is_inside(file, rank)) {

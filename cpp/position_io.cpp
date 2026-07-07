@@ -7,6 +7,7 @@
 namespace ruto {
 
 std::vector<std::string> split_tokens(const std::string& text) {
+    // USIコマンドを空白区切りのトークン列にする。
     std::istringstream stream(text);
     std::vector<std::string> tokens;
     std::string token;
@@ -17,6 +18,7 @@ std::vector<std::string> split_tokens(const std::string& text) {
 }
 
 bool Position::set_position_command(const std::string& command) {
+    // USIのpositionコマンドを解釈し、初期局面またはSFENから局面を作る。
     const auto tokens = split_tokens(command);
     if (tokens.empty()) {
         return false;
@@ -42,6 +44,7 @@ bool Position::set_position_command(const std::string& command) {
     }
 
     if (move_index < tokens.size()) {
+        // "moves"以降のUSI指し手を順に適用して現在局面まで進める。
         if (tokens[move_index] != "moves") {
             return false;
         }
@@ -59,6 +62,7 @@ bool Position::set_position_command(const std::string& command) {
 
 bool Position::set_sfen(const std::string& board_part, const std::string& side_part,
                         const std::string& hand_part) {
+    // SFENの盤面・手番・持ち駒の3要素から内部局面を構築する。
     clear();
     if (!parse_board(board_part)) {
         return false;
@@ -70,10 +74,15 @@ bool Position::set_sfen(const std::string& board_part, const std::string& side_p
     } else {
         return false;
     }
-    return parse_hands(hand_part);
+    if (!parse_hands(hand_part)) {
+        return false;
+    }
+    refresh_hash_key();
+    return true;
 }
 
 bool Position::parse_board(const std::string& board_part) {
+    // SFEN盤面部を左上(9段目側)から読み、9x9配列へ配置する。
     int rank = 0;
     int file_index = 0;
     bool promoted = false;
@@ -97,6 +106,7 @@ bool Position::parse_board(const std::string& board_part) {
         }
 
         if (std::isdigit(static_cast<unsigned char>(ch))) {
+            // 数字は連続する空マス数を表す。
             file_index += ch - '0';
             promoted = false;
             if (file_index > 9) {
@@ -110,6 +120,7 @@ bool Position::parse_board(const std::string& board_part) {
             return false;
         }
         if (promoted) {
+            // 直前に'+'があれば成駒として登録する。
             type = promote(type);
         }
 
@@ -131,6 +142,7 @@ bool Position::parse_board(const std::string& board_part) {
 }
 
 bool Position::parse_hands(const std::string& hand_part) {
+    // SFEN持ち駒部を読み、先手/後手それぞれの持ち駒配列へ枚数を入れる。
     if (hand_part == "-") {
         return true;
     }
@@ -168,6 +180,7 @@ bool Position::parse_hands(const std::string& hand_part) {
 }
 
 bool Position::apply_usi_move(const std::string& move) {
+    // USIの手は通常手(7g7f等)と打ち(P*5e等)で処理を分ける。
     if (move.size() < 4) {
         return false;
     }
@@ -178,6 +191,7 @@ bool Position::apply_usi_move(const std::string& move) {
 }
 
 bool Position::apply_normal_move(const std::string& move) {
+    // 通常手は移動元・移動先・成りフラグを内部Moveへ変換する。
     const int from = square_from_usi(move.substr(0, 2));
     const int to = square_from_usi(move.substr(2, 2));
     if (from < 0 || to < 0) {
@@ -193,6 +207,7 @@ bool Position::apply_normal_move(const std::string& move) {
 }
 
 bool Position::apply_drop_move(const std::string& move) {
+    // 持ち駒打ちは駒種と打つマスを確認してから適用する。
     const PieceType type = piece_type_from_drop(move[0]);
     const int to = square_from_usi(move.substr(2, 2));
     const int index = hand_index(type);
@@ -209,6 +224,7 @@ bool Position::apply_drop_move(const std::string& move) {
 }
 
 int Position::square_from_usi(const std::string& square) const {
+    // USI座標(例: 7g)をrank*9+fileの内部マス番号へ変換する。
     if (square.size() != 2) {
         return -1;
     }
@@ -221,6 +237,7 @@ int Position::square_from_usi(const std::string& square) const {
 }
 
 std::string Position::square_to_usi(int square) const {
+    // 内部マス番号をUSI座標へ戻す。表示やbestmove出力で使う。
     if (square < 0 || square >= 81) {
         return "??";
     }
@@ -232,6 +249,7 @@ std::string Position::square_to_usi(int square) const {
 }
 
 std::string Position::move_to_usi(const Move& move) const {
+    // 内部MoveをUSIの通常手または打ち手表記へ変換する。
     if (move.is_drop()) {
         char piece = 'P';
         switch (move.drop_type) {
