@@ -109,31 +109,6 @@ struct UndoState {
     std::uint64_t hash_key = 0;
 };
 
-#ifdef RUTO_SEARCH_PROFILE
-// 合法手生成のどこに時間がかかっているかを見るための計測値。
-struct MovegenProfile {
-    long long legal_calls = 0;
-    long long pseudo_calls = 0;
-    long long pseudo_ns = 0;
-    long long pseudo_moves = 0;
-    long long legal_moves = 0;
-    long long king_safety_calls = 0;
-    long long king_safety_ns = 0;
-    long long candidate_fast_calls = 0;
-    long long candidate_fast_ns = 0;
-    long long candidate_full_calls = 0;
-    long long candidate_full_ns = 0;
-    long long drop_generation_calls = 0;
-    long long drop_generation_ns = 0;
-    long long pawn_drop_mate_calls = 0;
-    long long pawn_drop_mate_ns = 0;
-    long long pawn_drop_mate_recursive_calls = 0;
-};
-
-void reset_movegen_profile();
-const MovegenProfile& movegen_profile();
-#endif
-
 class Position {
 public:
     Position();

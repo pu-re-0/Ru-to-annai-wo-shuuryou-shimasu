@@ -19,3 +19,4 @@
 - 標準テスト環境は WSL の `.venv-wsl/`。
 - C++ backend は `cpp/cpp_search` または Windows の `cpp/cpp_search.exe` を使う。
 - Mate Attraction / PhiOpen 系の root ordering 実験は `old/` に退避済み。標準探索へ戻す前に再検証する。
+- 新規ファイル・ロジックや分離したロジックには、人間が読み始めやすい短いコメントを残す。処理の逐語説明ではなく、ファイルの目的、境界、注意点を優先する。

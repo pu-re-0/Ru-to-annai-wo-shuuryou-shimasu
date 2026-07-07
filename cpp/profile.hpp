@@ -1,0 +1,82 @@
+#pragma once
+
+#ifdef RUTO_SEARCH_PROFILE
+
+// Profile-related types live outside search/position headers so normal
+// engine code stays small. This header is only active in profile builds.
+
+#include <array>
+#include <chrono>
+
+namespace ruto {
+
+constexpr int SearchProfileDepthBuckets = 64;
+
+// SearchProfile measures the search tree and search-side hot spots.
+// Time values are nanoseconds accumulated at the call sites in search.cpp.
+struct SearchProfile {
+    long long generate_calls = 0;
+    long long generate_ns = 0;
+    long long picker_builds = 0;
+    long long picker_build_ns = 0;
+    long long picker_next_calls = 0;
+    long long picker_next_ns = 0;
+    long long make_calls = 0;
+    long long make_ns = 0;
+    long long make_failed = 0;
+    long long unmake_calls = 0;
+    long long unmake_ns = 0;
+    long long negamax_calls = 0;
+    long long leaf_nodes = 0;
+    long long interior_nodes = 0;
+    long long no_legal_nodes = 0;
+    long long searched_moves = 0;
+    long long beta_cutoffs = 0;
+    long long first_move_beta_cutoffs = 0;
+    long long tt_probes = 0;
+    long long tt_hits = 0;
+    long long tt_cutoffs = 0;
+    long long tt_stores = 0;
+    long long tt_best_move_uses = 0;
+    std::array<long long, SearchProfileDepthBuckets> depth_nodes{};
+    std::array<long long, SearchProfileDepthBuckets> depth_searched_moves{};
+    std::array<long long, SearchProfileDepthBuckets> depth_no_legal_nodes{};
+    std::array<long long, SearchProfileDepthBuckets> depth_beta_cutoffs{};
+    std::array<long long, SearchProfileDepthBuckets> depth_first_move_beta_cutoffs{};
+};
+
+// MovegenProfile measures legal move generation internals.
+// position_movegen.cpp keeps only the lightweight counters/timers.
+struct MovegenProfile {
+    long long legal_calls = 0;
+    long long pseudo_calls = 0;
+    long long pseudo_ns = 0;
+    long long pseudo_moves = 0;
+    long long legal_moves = 0;
+    long long king_safety_calls = 0;
+    long long king_safety_ns = 0;
+    long long candidate_fast_calls = 0;
+    long long candidate_fast_ns = 0;
+    long long candidate_full_calls = 0;
+    long long candidate_full_ns = 0;
+    long long drop_generation_calls = 0;
+    long long drop_generation_ns = 0;
+    long long pawn_drop_mate_calls = 0;
+    long long pawn_drop_mate_ns = 0;
+    long long pawn_drop_mate_recursive_calls = 0;
+};
+
+// The profile data is process-global because cpp_search is a small single
+// search worker. Reset it before each debug searchprofile run.
+extern SearchProfile search_profile_data;
+extern MovegenProfile movegen_profile_data;
+
+long long profile_elapsed_ns(std::chrono::steady_clock::time_point started);
+void reset_search_profile();
+const SearchProfile& search_profile();
+void reset_movegen_profile();
+const MovegenProfile& movegen_profile();
+
+}  // namespace ruto
+
+#endif

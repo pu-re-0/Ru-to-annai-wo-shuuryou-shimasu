@@ -1,6 +1,7 @@
 #include "position.hpp"
 
 #include "position_common.hpp"
+#include "profile.hpp"
 
 #include <array>
 #ifdef RUTO_SEARCH_PROFILE
@@ -9,29 +10,6 @@
 #include <cstdlib>
 
 namespace ruto {
-
-#ifdef RUTO_SEARCH_PROFILE
-namespace {
-
-MovegenProfile movegen_profile_data;
-
-long long movegen_ns_since(std::chrono::steady_clock::time_point started) {
-    // プロファイル用に開始時刻からの経過ナノ秒を返す。
-    return std::chrono::duration_cast<std::chrono::nanoseconds>(
-        std::chrono::steady_clock::now() - started
-    ).count();
-}
-
-}  // namespace
-
-void reset_movegen_profile() {
-    movegen_profile_data = MovegenProfile{};
-}
-
-const MovegenProfile& movegen_profile() {
-    return movegen_profile_data;
-}
-#endif
 
 MoveList Position::generate_pseudo_legal_moves() const {
 #ifdef RUTO_SEARCH_PROFILE
@@ -120,7 +98,7 @@ MoveList Position::generate_pseudo_legal_moves() const {
 
     add_drop_moves(moves);
 #ifdef RUTO_SEARCH_PROFILE
-    movegen_profile_data.pseudo_ns += movegen_ns_since(pseudo_started);
+    movegen_profile_data.pseudo_ns += profile_elapsed_ns(pseudo_started);
     ++movegen_profile_data.pseudo_calls;
     movegen_profile_data.pseudo_moves += moves.count;
 #endif
@@ -143,7 +121,7 @@ MoveList Position::generate_legal_moves(bool enforce_pawn_drop_mate) {
 #endif
     const KingSafety safety = king_safety(side_to_move_);
 #ifdef RUTO_SEARCH_PROFILE
-    movegen_profile_data.king_safety_ns += movegen_ns_since(safety_started);
+    movegen_profile_data.king_safety_ns += profile_elapsed_ns(safety_started);
     ++movegen_profile_data.king_safety_calls;
 #endif
 
@@ -154,12 +132,12 @@ MoveList Position::generate_legal_moves(bool enforce_pawn_drop_mate) {
         if (safety.in_check) {
             const auto candidate_started = std::chrono::steady_clock::now();
             legal = is_legal_candidate(move, enforce_pawn_drop_mate);
-            movegen_profile_data.candidate_full_ns += movegen_ns_since(candidate_started);
+            movegen_profile_data.candidate_full_ns += profile_elapsed_ns(candidate_started);
             ++movegen_profile_data.candidate_full_calls;
         } else {
             const auto candidate_started = std::chrono::steady_clock::now();
             legal = is_legal_candidate_fast(move, enforce_pawn_drop_mate, safety.pinned);
-            movegen_profile_data.candidate_fast_ns += movegen_ns_since(candidate_started);
+            movegen_profile_data.candidate_fast_ns += profile_elapsed_ns(candidate_started);
             ++movegen_profile_data.candidate_fast_calls;
         }
 #else
@@ -335,7 +313,7 @@ bool Position::is_pawn_drop_mate(const Move& move) const {
 #endif
     if (!move.is_drop() || move.drop_type != Pawn) {
 #ifdef RUTO_SEARCH_PROFILE
-        movegen_profile_data.pawn_drop_mate_ns += movegen_ns_since(pawn_drop_started);
+        movegen_profile_data.pawn_drop_mate_ns += profile_elapsed_ns(pawn_drop_started);
 #endif
         return false;
     }
@@ -344,7 +322,7 @@ bool Position::is_pawn_drop_mate(const Move& move) const {
     const int forward = side_to_move_ == Black ? -1 : 1;
     if (defender_king < 0 || move.to + forward * 9 != defender_king) {
 #ifdef RUTO_SEARCH_PROFILE
-        movegen_profile_data.pawn_drop_mate_ns += movegen_ns_since(pawn_drop_started);
+        movegen_profile_data.pawn_drop_mate_ns += profile_elapsed_ns(pawn_drop_started);
 #endif
         return false;
     }
@@ -352,7 +330,7 @@ bool Position::is_pawn_drop_mate(const Move& move) const {
     Position child = *this;
     if (!child.apply_move(move)) {
 #ifdef RUTO_SEARCH_PROFILE
-        movegen_profile_data.pawn_drop_mate_ns += movegen_ns_since(pawn_drop_started);
+        movegen_profile_data.pawn_drop_mate_ns += profile_elapsed_ns(pawn_drop_started);
 #endif
         return false;
     }
@@ -360,7 +338,7 @@ bool Position::is_pawn_drop_mate(const Move& move) const {
     const Color defender = child.side_to_move_;
     if (!child.is_in_check(defender)) {
 #ifdef RUTO_SEARCH_PROFILE
-        movegen_profile_data.pawn_drop_mate_ns += movegen_ns_since(pawn_drop_started);
+        movegen_profile_data.pawn_drop_mate_ns += profile_elapsed_ns(pawn_drop_started);
 #endif
         return false;
     }
@@ -370,7 +348,7 @@ bool Position::is_pawn_drop_mate(const Move& move) const {
 #endif
     const bool mate = child.generate_legal_moves(false).empty();
 #ifdef RUTO_SEARCH_PROFILE
-    movegen_profile_data.pawn_drop_mate_ns += movegen_ns_since(pawn_drop_started);
+    movegen_profile_data.pawn_drop_mate_ns += profile_elapsed_ns(pawn_drop_started);
 #endif
     return mate;
 }
@@ -449,7 +427,7 @@ void Position::add_drop_moves(MoveList& moves) const {
     }
     if (!has_hand) {
 #ifdef RUTO_SEARCH_PROFILE
-        movegen_profile_data.drop_generation_ns += movegen_ns_since(drop_started);
+        movegen_profile_data.drop_generation_ns += profile_elapsed_ns(drop_started);
 #endif
         return;
     }
@@ -495,7 +473,7 @@ void Position::add_drop_moves(MoveList& moves) const {
         }
     }
 #ifdef RUTO_SEARCH_PROFILE
-    movegen_profile_data.drop_generation_ns += movegen_ns_since(drop_started);
+    movegen_profile_data.drop_generation_ns += profile_elapsed_ns(drop_started);
 #endif
 }
 

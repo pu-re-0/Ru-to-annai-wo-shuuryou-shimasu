@@ -29,7 +29,7 @@ Mate Attraction / PhiOpen 系のroot ordering実験は標準探索から外し�
 ```text
 cpp/
   Makefile
-  main.cpp       標準入力プロトコル、debugコマンド、探索呼び出し
+  main.cpp       標準入力プロトコル、基本debugコマンド、探索呼び出し
   position.hpp   局面、駒、手、UndoState、MoveList
   position_common.hpp  小さい共通ヘルパ
   position.cpp   局面初期化、make/unmake、material差分、Zobrist hash差分更新
@@ -43,6 +43,10 @@ cpp/
   search.cpp     反復深化、root探索、negamax + alpha-beta
   search_tt.cpp  置換表 probe/store
   search_ordering.cpp  killer/history更新、quiet move判定
+  profile.hpp    探索・手生成profileの型定義
+  profile.cpp    profile集計値の実体、reset/accessor、時間計測helper
+  profile_output.hpp  debug profile出力の宣言
+  profile_output.cpp  debug ordering/searchprofileのUSI出力
 ```
 
 Python接続側:
@@ -219,7 +223,8 @@ make
 ```text
 g++ -std=c++17 -O3 -Wall -Wextra -pedantic -o cpp_search \
     main.cpp position.cpp position_io.cpp position_movegen.cpp position_attack.cpp \
-    position_rules.cpp move_ordering.cpp search.cpp search_tt.cpp search_ordering.cpp
+    position_rules.cpp move_ordering.cpp search.cpp search_tt.cpp search_ordering.cpp \
+    profile.cpp profile_output.cpp
 ```
 
 プロファイル用ビルド例:

@@ -9,6 +9,7 @@
 
 #include "move_ordering.hpp"
 #include "position.hpp"
+#include "profile.hpp"
 
 namespace ruto {
 
@@ -24,45 +25,6 @@ struct SearchResult {
     int nodes = 0;
     int elapsed_ms = 1;
 };
-
-#ifdef RUTO_SEARCH_PROFILE
-constexpr int SearchProfileDepthBuckets = 64;
-
-// 探索の各処理にかかった回数・時間を集計するための構造体。
-struct SearchProfile {
-    long long generate_calls = 0;
-    long long generate_ns = 0;
-    long long picker_builds = 0;
-    long long picker_build_ns = 0;
-    long long picker_next_calls = 0;
-    long long picker_next_ns = 0;
-    long long make_calls = 0;
-    long long make_ns = 0;
-    long long make_failed = 0;
-    long long unmake_calls = 0;
-    long long unmake_ns = 0;
-    long long negamax_calls = 0;
-    long long leaf_nodes = 0;
-    long long interior_nodes = 0;
-    long long no_legal_nodes = 0;
-    long long searched_moves = 0;
-    long long beta_cutoffs = 0;
-    long long first_move_beta_cutoffs = 0;
-    long long tt_probes = 0;
-    long long tt_hits = 0;
-    long long tt_cutoffs = 0;
-    long long tt_stores = 0;
-    long long tt_best_move_uses = 0;
-    std::array<long long, SearchProfileDepthBuckets> depth_nodes{};
-    std::array<long long, SearchProfileDepthBuckets> depth_searched_moves{};
-    std::array<long long, SearchProfileDepthBuckets> depth_no_legal_nodes{};
-    std::array<long long, SearchProfileDepthBuckets> depth_beta_cutoffs{};
-    std::array<long long, SearchProfileDepthBuckets> depth_first_move_beta_cutoffs{};
-};
-
-void reset_search_profile();
-const SearchProfile& search_profile();
-#endif
 
 using SearchInfoCallback = std::function<void(const SearchResult&)>;
 

@@ -7,10 +7,6 @@
 
 namespace ruto {
 
-#ifdef RUTO_SEARCH_PROFILE
-SearchProfile profile;
-#endif
-
 namespace {
 
 constexpr int INF = 1'000'000'000;
@@ -19,18 +15,12 @@ constexpr int MATE_SCORE = 100'000'000;
 constexpr int TIME_CHECK_INTERVAL = 2048;
 
 #ifdef RUTO_SEARCH_PROFILE
-long long ns_since(std::chrono::steady_clock::time_point started) {
-    return std::chrono::duration_cast<std::chrono::nanoseconds>(
-        std::chrono::steady_clock::now() - started
-    ).count();
-}
-
 MoveList profiled_generate_legal_moves(Position& position) {
     // プロファイル有効時だけ合法手生成時間を計測するラッパー。
     const auto started = std::chrono::steady_clock::now();
     MoveList moves = position.generate_legal_moves();
-    profile.generate_ns += ns_since(started);
-    ++profile.generate_calls;
+    search_profile_data.generate_ns += profile_elapsed_ns(started);
+    ++search_profile_data.generate_calls;
     return moves;
 }
 
@@ -52,16 +42,6 @@ int elapsed_ms_since(std::chrono::steady_clock::time_point started) {
 }
 
 }  // namespace
-
-#ifdef RUTO_SEARCH_PROFILE
-void reset_search_profile() {
-    profile = SearchProfile{};
-}
-
-const SearchProfile& search_profile() {
-    return profile;
-}
-#endif
 
 // 時間制限付き探索では、完了済みの最深結果を返す。
 SearchResult Searcher::search(
@@ -168,8 +148,8 @@ SearchResult Searcher::search_depth(const Position& position, int depth,
 #endif
     MovePicker picker(root, preferred_move, nullptr, nullptr, &history_);
 #ifdef RUTO_SEARCH_PROFILE
-    profile.picker_build_ns += ns_since(picker_started);
-    ++profile.picker_builds;
+    search_profile_data.picker_build_ns += profile_elapsed_ns(picker_started);
+    ++search_profile_data.picker_builds;
 #endif
     Move move;
     while (true) {
@@ -177,8 +157,8 @@ SearchResult Searcher::search_depth(const Position& position, int depth,
 #ifdef RUTO_SEARCH_PROFILE
         const auto next_started = std::chrono::steady_clock::now();
         const bool has_move = picker.next(move);
-        profile.picker_next_ns += ns_since(next_started);
-        ++profile.picker_next_calls;
+        search_profile_data.picker_next_ns += profile_elapsed_ns(next_started);
+        ++search_profile_data.picker_next_calls;
 #else
         const bool has_move = picker.next(move);
 #endif
@@ -193,10 +173,10 @@ SearchResult Searcher::search_depth(const Position& position, int depth,
 #ifdef RUTO_SEARCH_PROFILE
         const auto make_started = std::chrono::steady_clock::now();
         const bool made = root.make_move(move, undo);
-        profile.make_ns += ns_since(make_started);
-        ++profile.make_calls;
+        search_profile_data.make_ns += profile_elapsed_ns(make_started);
+        ++search_profile_data.make_calls;
         if (!made) {
-            ++profile.make_failed;
+            ++search_profile_data.make_failed;
             continue;
         }
 #else
@@ -220,8 +200,8 @@ SearchResult Searcher::search_depth(const Position& position, int depth,
 #ifdef RUTO_SEARCH_PROFILE
         const auto unmake_started = std::chrono::steady_clock::now();
         root.unmake_move(move, undo);
-        profile.unmake_ns += ns_since(unmake_started);
-        ++profile.unmake_calls;
+        search_profile_data.unmake_ns += profile_elapsed_ns(unmake_started);
+        ++search_profile_data.unmake_calls;
 #else
         root.unmake_move(move, undo);
 #endif
@@ -256,9 +236,9 @@ int Searcher::negamax(Position& position, int depth, int alpha, int beta, int pl
     // negamaxは「手番側から見た最大化問題」に統一したalpha-beta探索。
     ++nodes_;
 #ifdef RUTO_SEARCH_PROFILE
-    ++profile.negamax_calls;
+    ++search_profile_data.negamax_calls;
     const int depth_bucket = profile_depth_bucket(depth);
-    ++profile.depth_nodes[depth_bucket];
+    ++search_profile_data.depth_nodes[depth_bucket];
 #endif
     if (should_stop()) {
         return 0;
@@ -267,7 +247,7 @@ int Searcher::negamax(Position& position, int depth, int alpha, int beta, int pl
     if (depth <= 0) {
         // 葉では現在の簡易評価(駒得)を手番側視点で返す。
 #ifdef RUTO_SEARCH_PROFILE
-        ++profile.leaf_nodes;
+        ++search_profile_data.leaf_nodes;
 #endif
         return score_for_side_to_move(position);
     }
@@ -278,16 +258,16 @@ int Searcher::negamax(Position& position, int depth, int alpha, int beta, int pl
     const TranspositionEntry* tt_entry = probe_tt(tt_key);
     const Move* tt_move = nullptr;
 #ifdef RUTO_SEARCH_PROFILE
-    ++profile.tt_probes;
+    ++search_profile_data.tt_probes;
 #endif
     if (tt_entry != nullptr) {
 #ifdef RUTO_SEARCH_PROFILE
-        ++profile.tt_hits;
+        ++search_profile_data.tt_hits;
 #endif
         if (tt_entry->best_move_valid) {
             tt_move = &tt_entry->best_move;
 #ifdef RUTO_SEARCH_PROFILE
-            ++profile.tt_best_move_uses;
+            ++search_profile_data.tt_best_move_uses;
 #endif
         }
         if (tt_entry->depth >= depth) {
@@ -295,7 +275,7 @@ int Searcher::negamax(Position& position, int depth, int alpha, int beta, int pl
                 (tt_entry->flag == TTLowerBound && tt_entry->score >= beta) ||
                 (tt_entry->flag == TTUpperBound && tt_entry->score <= alpha)) {
 #ifdef RUTO_SEARCH_PROFILE
-                ++profile.tt_cutoffs;
+                ++search_profile_data.tt_cutoffs;
 #endif
                 return tt_entry->score;
             }
@@ -303,7 +283,7 @@ int Searcher::negamax(Position& position, int depth, int alpha, int beta, int pl
     }
 
 #ifdef RUTO_SEARCH_PROFILE
-    ++profile.interior_nodes;
+    ++search_profile_data.interior_nodes;
 #endif
     int best = -INF;
     Move best_move;
@@ -322,8 +302,8 @@ int Searcher::negamax(Position& position, int depth, int alpha, int beta, int pl
         use_quiet_ordering ? &history_ : nullptr
     );
 #ifdef RUTO_SEARCH_PROFILE
-    profile.picker_build_ns += ns_since(picker_started);
-    ++profile.picker_builds;
+    search_profile_data.picker_build_ns += profile_elapsed_ns(picker_started);
+    ++search_profile_data.picker_builds;
 #endif
     Move move;
     while (true) {
@@ -331,8 +311,8 @@ int Searcher::negamax(Position& position, int depth, int alpha, int beta, int pl
 #ifdef RUTO_SEARCH_PROFILE
         const auto next_started = std::chrono::steady_clock::now();
         const bool has_move = picker.next(move);
-        profile.picker_next_ns += ns_since(next_started);
-        ++profile.picker_next_calls;
+        search_profile_data.picker_next_ns += profile_elapsed_ns(next_started);
+        ++search_profile_data.picker_next_calls;
 #else
         const bool has_move = picker.next(move);
 #endif
@@ -347,10 +327,10 @@ int Searcher::negamax(Position& position, int depth, int alpha, int beta, int pl
 #ifdef RUTO_SEARCH_PROFILE
         const auto make_started = std::chrono::steady_clock::now();
         const bool made = position.make_move(move, undo);
-        profile.make_ns += ns_since(make_started);
-        ++profile.make_calls;
+        search_profile_data.make_ns += profile_elapsed_ns(make_started);
+        ++search_profile_data.make_calls;
         if (!made) {
-            ++profile.make_failed;
+            ++search_profile_data.make_failed;
             continue;
         }
 #else
@@ -365,8 +345,8 @@ int Searcher::negamax(Position& position, int depth, int alpha, int beta, int pl
 #ifdef RUTO_SEARCH_PROFILE
         const auto unmake_started = std::chrono::steady_clock::now();
         position.unmake_move(move, undo);
-        profile.unmake_ns += ns_since(unmake_started);
-        ++profile.unmake_calls;
+        search_profile_data.unmake_ns += profile_elapsed_ns(unmake_started);
+        ++search_profile_data.unmake_calls;
 #else
         position.unmake_move(move, undo);
 #endif
@@ -384,11 +364,11 @@ int Searcher::negamax(Position& position, int depth, int alpha, int beta, int pl
         if (alpha >= beta) {
             // beta以上なら相手はこの局面を選ばないため、残りの手は読まない。
 #ifdef RUTO_SEARCH_PROFILE
-            ++profile.beta_cutoffs;
-            ++profile.depth_beta_cutoffs[depth_bucket];
+            ++search_profile_data.beta_cutoffs;
+            ++search_profile_data.depth_beta_cutoffs[depth_bucket];
             if (searched_moves == 1) {
-                ++profile.first_move_beta_cutoffs;
-                ++profile.depth_first_move_beta_cutoffs[depth_bucket];
+                ++search_profile_data.first_move_beta_cutoffs;
+                ++search_profile_data.depth_first_move_beta_cutoffs[depth_bucket];
             }
 #endif
             if (is_quiet_move(position, move)) {
@@ -405,15 +385,15 @@ int Searcher::negamax(Position& position, int depth, int alpha, int beta, int pl
     }
 
 #ifdef RUTO_SEARCH_PROFILE
-    profile.searched_moves += searched_moves;
-    profile.depth_searched_moves[depth_bucket] += searched_moves;
+    search_profile_data.searched_moves += searched_moves;
+    search_profile_data.depth_searched_moves[depth_bucket] += searched_moves;
 #endif
     if (!searched) {
         // 合法手がない局面は詰みとして負け評価。
 #ifdef RUTO_SEARCH_PROFILE
         if (!stopped_) {
-            ++profile.no_legal_nodes;
-            ++profile.depth_no_legal_nodes[depth_bucket];
+            ++search_profile_data.no_legal_nodes;
+            ++search_profile_data.depth_no_legal_nodes[depth_bucket];
         }
 #endif
         if (stopped_) {

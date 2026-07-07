@@ -2,10 +2,6 @@
 
 namespace ruto {
 
-#ifdef RUTO_SEARCH_PROFILE
-extern SearchProfile profile;
-#endif
-
 const Searcher::TranspositionEntry* Searcher::probe_tt(std::uint64_t key) const {
     // ハッシュの下位bitで表の場所を決め、keyが一致した時だけ同一局面として扱う。
     const TranspositionEntry& entry = tt_[key & (TranspositionTableSize - 1)];
@@ -49,7 +45,7 @@ void Searcher::store_tt(std::uint64_t key, int depth, int score, TranspositionFl
         entry.best_move_valid = false;
     }
 #ifdef RUTO_SEARCH_PROFILE
-    ++profile.tt_stores;
+    ++search_profile_data.tt_stores;
 #endif
 }
 
