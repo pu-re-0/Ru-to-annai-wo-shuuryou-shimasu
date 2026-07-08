@@ -3,15 +3,18 @@
 目的は探索結果を変えずに、同じ depth へ早く到達すること。
 評価関数改善や静止探索は別課題として扱う。
 
-長い測定履歴は `docs/cpp_move_ordering_tuning_log.md` を読む。
+長い測定履歴は `docs/detail/cpp_move_ordering_tuning_log.md` を読む。
 
 ## 現在の方式
 
 探索本体では lazy legal `MovePicker` を使う。
 `MovePicker` が疑似合法手を内部生成し、`next()` で合法性フィルタを通った手だけ返す。
 
-優先対象だけ staged selection ordering で取り出し、quiet move は必要になるまで重い採点をしない。
-cutoff した場合は残り手の合法性判定を避ける。
+TT best move がある場合は、`MovePicker` 構築前にその1手だけを先に探索する。
+そこで beta cutoff できれば、全疑似合法手生成と採点を避ける。
+
+TT手でcutできなかった場合、現状の `MovePicker` は全疑似合法手を生成して採点する。
+合法性判定は `next()` まで遅延するため、cutoff した場合は残り手の合法性判定を避ける。
 
 ## 実装済み ordering
 
@@ -61,3 +64,26 @@ drop は捕獲でも成りでもないため quiet move として扱う。
 - 問題局面で depth 6 まで届くか
 
 単一局面だけで定数を決めない。最低限、標準ケースセットで比較する。
+
+## ordering比較debug
+
+`RUTO_ORDERING_STATS` ビルドでは、現行 `MovePicker` と staged 候補の返却順を比較できる。
+
+```text
+debug ordercompare limit 40
+debug ordercompare limit 40 preferred 9f9e killer1 2g2f
+```
+
+見る項目:
+
+- `missing_in_staged` / `extra_in_staged`: 返す手集合の差
+- `current_duplicates` / `staged_duplicates`: 同じ手の重複返却
+- `first_order_mismatch` / `move_count_mismatches` / `max_abs_order_delta`: 順序差
+- `score_mismatches` / `stage_mismatches` / `quiet_mismatches`: score、stage、quiet判定の差
+
+`order_compare_row` は同じ行番号の current/staged を左右に出す。
+staged 候補を変える時は、まずこの出力で旧順序との差分を確認してから探索ベンチを見る。
+
+staged 候補でも、旧 `MovePicker` の順序規則を守る。
+具体的には `score > 0` の手だけをスコア順に返し、`score == 0` の手は疑似合法手生成順のまま返す。
+この規則を破ると、無加点の打ち手が無加点の盤上quietより前に出て探索木が大きく変わる。

@@ -122,6 +122,8 @@ public:
     bool make_move(const Move& move, UndoState& undo);
     void unmake_move(const Move& move, const UndoState& undo);
     MoveList generate_pseudo_legal_moves() const;
+    MoveList generate_tactical_pseudo_legal_moves() const;
+    MoveList generate_quiet_pseudo_legal_moves() const;
     MoveList generate_legal_moves();
     std::string move_to_usi(const Move& move) const;
 
@@ -164,6 +166,16 @@ private:
                          int rank_delta) const;
     void add_move_with_optional_promotion(MoveList& moves, int from,
                                           int to) const;
+    void add_tactical_step_move(MoveList& moves, int from, int file_delta,
+                                int rank_delta) const;
+    void add_tactical_slide_moves(MoveList& moves, int from, int file_delta,
+                                  int rank_delta) const;
+    void add_tactical_move(MoveList& moves, int from, int to) const;
+    void add_quiet_step_move(MoveList& moves, int from, int file_delta,
+                             int rank_delta) const;
+    void add_quiet_slide_moves(MoveList& moves, int from, int file_delta,
+                               int rank_delta) const;
+    void add_quiet_move(MoveList& moves, int from, int to) const;
     void add_drop_moves(MoveList& moves) const;
     MoveList generate_legal_moves(bool enforce_pawn_drop_mate);
     // 反則・王手・攻撃判定。

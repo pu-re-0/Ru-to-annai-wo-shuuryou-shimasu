@@ -4,7 +4,7 @@ C++探索は Python USI engine の高速な標準探索 backend。
 Python 側は USI 入出力、時間配分、USI option、guided search、fallback を担当する。
 C++ 側は SFEN/USI move 読み込み、合法手生成、material 評価、反復深化、negamax + alpha-beta、move ordering、置換表を担当する。
 
-詳細な実装リファレンスは `docs/cpp_search_reference.md` を読む。
+詳細な実装リファレンスは `docs/detail/cpp_search_reference.md` を読む。
 
 ## 現在の探索
 

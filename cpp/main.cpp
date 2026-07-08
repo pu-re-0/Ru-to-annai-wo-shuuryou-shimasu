@@ -29,6 +29,23 @@ int parse_depth(const std::vector<std::string>& tokens) {
     return parse_positive_int_after(tokens, "depth", 1);
 }
 
+[[maybe_unused]] int parse_debug_depth(const std::vector<std::string>& tokens) {
+    // Debug commands historically documented "debug searchprofile <depth>",
+    // while go uses "go depth <N>". Accept both forms for profiling commands.
+    const int depth = parse_depth(tokens);
+    if (depth != 1) {
+        return depth;
+    }
+    if (tokens.size() < 3) {
+        return depth;
+    }
+    try {
+        return std::max(1, std::stoi(tokens.back()));
+    } catch (...) {
+        return depth;
+    }
+}
+
 int parse_movetime_ms(const std::vector<std::string>& tokens) {
     return parse_positive_int_after(tokens, "movetime", 0);
 }
@@ -112,9 +129,15 @@ int main() {
         }
 
 #ifdef RUTO_ORDERING_STATS
+        if (line.rfind("debug ordercompare", 0) == 0) {
+            const auto tokens = ruto::split_tokens(line);
+            ruto::print_order_compare(position, tokens);
+            continue;
+        }
+
         if (line.rfind("debug ordering", 0) == 0) {
             const auto tokens = ruto::split_tokens(line);
-            const int depth = parse_depth(tokens);
+            const int depth = parse_debug_depth(tokens);
             ruto::print_ordering_profile(position, depth);
             continue;
         }
@@ -123,7 +146,7 @@ int main() {
 #ifdef RUTO_SEARCH_PROFILE
         if (line.rfind("debug searchprofile", 0) == 0) {
             const auto tokens = ruto::split_tokens(line);
-            const int depth = parse_depth(tokens);
+            const int depth = parse_debug_depth(tokens);
             ruto::print_search_profile(position, depth);
             continue;
         }

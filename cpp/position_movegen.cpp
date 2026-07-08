@@ -105,6 +105,193 @@ MoveList Position::generate_pseudo_legal_moves() const {
     return moves;
 }
 
+MoveList Position::generate_tactical_pseudo_legal_moves() const {
+#ifdef RUTO_SEARCH_PROFILE
+    const auto pseudo_started = std::chrono::steady_clock::now();
+#endif
+    MoveList moves;
+
+    // MovePickerの先頭段階用。捕獲と成りだけを旧生成順で集め、quiet/dropは後段へ遅らせる。
+    for (int square = 0; square < 81; ++square) {
+        const Piece piece = board_[square];
+        if (piece.type() == Empty || piece.color() != side_to_move_) {
+            continue;
+        }
+
+        const int forward = piece.color() == Black ? -1 : 1;
+        switch (piece.type()) {
+            case Pawn:
+                add_tactical_step_move(moves, square, 0, forward);
+                break;
+            case Lance:
+                add_tactical_slide_moves(moves, square, 0, forward);
+                break;
+            case Knight:
+                add_tactical_step_move(moves, square, -1, forward * 2);
+                add_tactical_step_move(moves, square, 1, forward * 2);
+                break;
+            case Silver:
+                add_tactical_step_move(moves, square, -1, forward);
+                add_tactical_step_move(moves, square, 0, forward);
+                add_tactical_step_move(moves, square, 1, forward);
+                add_tactical_step_move(moves, square, -1, -forward);
+                add_tactical_step_move(moves, square, 1, -forward);
+                break;
+            case Gold:
+            case PromPawn:
+            case PromLance:
+            case PromKnight:
+            case PromSilver:
+                add_tactical_step_move(moves, square, -1, forward);
+                add_tactical_step_move(moves, square, 0, forward);
+                add_tactical_step_move(moves, square, 1, forward);
+                add_tactical_step_move(moves, square, -1, 0);
+                add_tactical_step_move(moves, square, 1, 0);
+                add_tactical_step_move(moves, square, 0, -forward);
+                break;
+            case Bishop:
+            case PromBishop:
+                add_tactical_slide_moves(moves, square, -1, -1);
+                add_tactical_slide_moves(moves, square, -1, 1);
+                add_tactical_slide_moves(moves, square, 1, -1);
+                add_tactical_slide_moves(moves, square, 1, 1);
+                if (piece.type() == PromBishop) {
+                    add_tactical_step_move(moves, square, -1, 0);
+                    add_tactical_step_move(moves, square, 1, 0);
+                    add_tactical_step_move(moves, square, 0, -1);
+                    add_tactical_step_move(moves, square, 0, 1);
+                }
+                break;
+            case Rook:
+            case PromRook:
+                add_tactical_slide_moves(moves, square, -1, 0);
+                add_tactical_slide_moves(moves, square, 1, 0);
+                add_tactical_slide_moves(moves, square, 0, -1);
+                add_tactical_slide_moves(moves, square, 0, 1);
+                if (piece.type() == PromRook) {
+                    add_tactical_step_move(moves, square, -1, -1);
+                    add_tactical_step_move(moves, square, -1, 1);
+                    add_tactical_step_move(moves, square, 1, -1);
+                    add_tactical_step_move(moves, square, 1, 1);
+                }
+                break;
+            case King:
+                add_tactical_step_move(moves, square, -1, -1);
+                add_tactical_step_move(moves, square, -1, 0);
+                add_tactical_step_move(moves, square, -1, 1);
+                add_tactical_step_move(moves, square, 0, -1);
+                add_tactical_step_move(moves, square, 0, 1);
+                add_tactical_step_move(moves, square, 1, -1);
+                add_tactical_step_move(moves, square, 1, 0);
+                add_tactical_step_move(moves, square, 1, 1);
+                break;
+            default:
+                break;
+        }
+    }
+
+#ifdef RUTO_SEARCH_PROFILE
+    movegen_profile_data.pseudo_ns += profile_elapsed_ns(pseudo_started);
+    ++movegen_profile_data.pseudo_calls;
+    movegen_profile_data.pseudo_moves += moves.count;
+#endif
+    return moves;
+}
+
+MoveList Position::generate_quiet_pseudo_legal_moves() const {
+#ifdef RUTO_SEARCH_PROFILE
+    const auto pseudo_started = std::chrono::steady_clock::now();
+#endif
+    MoveList moves;
+
+    // tacticalでcutしなかった後段用。0点quietとdropだけを旧生成順で集める。
+    for (int square = 0; square < 81; ++square) {
+        const Piece piece = board_[square];
+        if (piece.type() == Empty || piece.color() != side_to_move_) {
+            continue;
+        }
+
+        const int forward = piece.color() == Black ? -1 : 1;
+        switch (piece.type()) {
+            case Pawn:
+                add_quiet_step_move(moves, square, 0, forward);
+                break;
+            case Lance:
+                add_quiet_slide_moves(moves, square, 0, forward);
+                break;
+            case Knight:
+                add_quiet_step_move(moves, square, -1, forward * 2);
+                add_quiet_step_move(moves, square, 1, forward * 2);
+                break;
+            case Silver:
+                add_quiet_step_move(moves, square, -1, forward);
+                add_quiet_step_move(moves, square, 0, forward);
+                add_quiet_step_move(moves, square, 1, forward);
+                add_quiet_step_move(moves, square, -1, -forward);
+                add_quiet_step_move(moves, square, 1, -forward);
+                break;
+            case Gold:
+            case PromPawn:
+            case PromLance:
+            case PromKnight:
+            case PromSilver:
+                add_quiet_step_move(moves, square, -1, forward);
+                add_quiet_step_move(moves, square, 0, forward);
+                add_quiet_step_move(moves, square, 1, forward);
+                add_quiet_step_move(moves, square, -1, 0);
+                add_quiet_step_move(moves, square, 1, 0);
+                add_quiet_step_move(moves, square, 0, -forward);
+                break;
+            case Bishop:
+            case PromBishop:
+                add_quiet_slide_moves(moves, square, -1, -1);
+                add_quiet_slide_moves(moves, square, -1, 1);
+                add_quiet_slide_moves(moves, square, 1, -1);
+                add_quiet_slide_moves(moves, square, 1, 1);
+                if (piece.type() == PromBishop) {
+                    add_quiet_step_move(moves, square, -1, 0);
+                    add_quiet_step_move(moves, square, 1, 0);
+                    add_quiet_step_move(moves, square, 0, -1);
+                    add_quiet_step_move(moves, square, 0, 1);
+                }
+                break;
+            case Rook:
+            case PromRook:
+                add_quiet_slide_moves(moves, square, -1, 0);
+                add_quiet_slide_moves(moves, square, 1, 0);
+                add_quiet_slide_moves(moves, square, 0, -1);
+                add_quiet_slide_moves(moves, square, 0, 1);
+                if (piece.type() == PromRook) {
+                    add_quiet_step_move(moves, square, -1, -1);
+                    add_quiet_step_move(moves, square, -1, 1);
+                    add_quiet_step_move(moves, square, 1, -1);
+                    add_quiet_step_move(moves, square, 1, 1);
+                }
+                break;
+            case King:
+                add_quiet_step_move(moves, square, -1, -1);
+                add_quiet_step_move(moves, square, -1, 0);
+                add_quiet_step_move(moves, square, -1, 1);
+                add_quiet_step_move(moves, square, 0, -1);
+                add_quiet_step_move(moves, square, 0, 1);
+                add_quiet_step_move(moves, square, 1, -1);
+                add_quiet_step_move(moves, square, 1, 0);
+                add_quiet_step_move(moves, square, 1, 1);
+                break;
+            default:
+                break;
+        }
+    }
+
+    add_drop_moves(moves);
+#ifdef RUTO_SEARCH_PROFILE
+    movegen_profile_data.pseudo_ns += profile_elapsed_ns(pseudo_started);
+    ++movegen_profile_data.pseudo_calls;
+    movegen_profile_data.pseudo_moves += moves.count;
+#endif
+    return moves;
+}
+
 MoveList Position::generate_legal_moves() {
     return generate_legal_moves(true);
 }
@@ -408,6 +595,109 @@ void Position::add_move_with_optional_promotion(MoveList& moves, int from,
     if (promotion_available) {
         moves.push(Move{from, to, Empty, true});
     }
+}
+
+void Position::add_tactical_step_move(MoveList& moves, int from, int file_delta,
+                                      int rank_delta) const {
+    const int file = from % 9;
+    const int rank = from / 9;
+    const int to_file = file + file_delta;
+    const int to_rank = rank + rank_delta;
+    if (!is_inside(to_file, to_rank)) {
+        return;
+    }
+
+    const int to = to_rank * 9 + to_file;
+    const Piece target = board_[to];
+    if (target.type() != Empty && target.color() == side_to_move_) {
+        return;
+    }
+    add_tactical_move(moves, from, to);
+}
+
+void Position::add_tactical_slide_moves(MoveList& moves, int from, int file_delta,
+                                        int rank_delta) const {
+    int file = from % 9 + file_delta;
+    int rank = from / 9 + rank_delta;
+    while (is_inside(file, rank)) {
+        const int to = rank * 9 + file;
+        const Piece target = board_[to];
+        if (target.type() != Empty && target.color() == side_to_move_) {
+            break;
+        }
+
+        add_tactical_move(moves, from, to);
+        if (target.type() != Empty) {
+            break;
+        }
+
+        file += file_delta;
+        rank += rank_delta;
+    }
+}
+
+void Position::add_tactical_move(MoveList& moves, int from, int to) const {
+    const Piece moving = board_[from];
+    const Piece target = board_[to];
+    const bool is_capture = target.type() != Empty;
+    const bool promotion_available = can_promote(moving.type()) &&
+        (is_promotion_zone(moving.color(), from) || is_promotion_zone(moving.color(), to));
+    const bool promotion_required = must_promote(moving.type(), moving.color(), to);
+
+    if (is_capture && !promotion_required) {
+        moves.push(Move{from, to, Empty, false});
+    }
+    if (promotion_available) {
+        moves.push(Move{from, to, Empty, true});
+    }
+}
+
+void Position::add_quiet_step_move(MoveList& moves, int from, int file_delta,
+                                   int rank_delta) const {
+    const int file = from % 9;
+    const int rank = from / 9;
+    const int to_file = file + file_delta;
+    const int to_rank = rank + rank_delta;
+    if (!is_inside(to_file, to_rank)) {
+        return;
+    }
+
+    const int to = to_rank * 9 + to_file;
+    const Piece target = board_[to];
+    if (target.type() != Empty && target.color() == side_to_move_) {
+        return;
+    }
+    add_quiet_move(moves, from, to);
+}
+
+void Position::add_quiet_slide_moves(MoveList& moves, int from, int file_delta,
+                                     int rank_delta) const {
+    int file = from % 9 + file_delta;
+    int rank = from / 9 + rank_delta;
+    while (is_inside(file, rank)) {
+        const int to = rank * 9 + file;
+        const Piece target = board_[to];
+        if (target.type() != Empty && target.color() == side_to_move_) {
+            break;
+        }
+
+        add_quiet_move(moves, from, to);
+        if (target.type() != Empty) {
+            break;
+        }
+
+        file += file_delta;
+        rank += rank_delta;
+    }
+}
+
+void Position::add_quiet_move(MoveList& moves, int from, int to) const {
+    const Piece moving = board_[from];
+    const Piece target = board_[to];
+    if (target.type() != Empty || must_promote(moving.type(), moving.color(), to)) {
+        return;
+    }
+    moves.push(Move{from, to, Empty, false});
 }
 
 void Position::add_drop_moves(MoveList& moves) const {

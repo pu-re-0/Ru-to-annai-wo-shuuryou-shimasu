@@ -146,7 +146,11 @@ SearchResult Searcher::search_depth(const Position& position, int depth,
 #ifdef RUTO_SEARCH_PROFILE
     const auto picker_started = std::chrono::steady_clock::now();
 #endif
-    MovePicker picker(root, preferred_move, nullptr, nullptr, &history_);
+    const Move* root_preferred_move = preferred_move;
+#ifdef RUTO_DISABLE_PREVIOUS_BEST_ORDERING
+    root_preferred_move = nullptr;
+#endif
+    MovePicker picker(root, root_preferred_move, nullptr, nullptr, &history_);
 #ifdef RUTO_SEARCH_PROFILE
     search_profile_data.picker_build_ns += profile_elapsed_ns(picker_started);
     ++search_profile_data.picker_builds;
@@ -265,7 +269,9 @@ int Searcher::negamax(Position& position, int depth, int alpha, int beta, int pl
         ++search_profile_data.tt_hits;
 #endif
         if (tt_entry->best_move_valid) {
+#ifndef RUTO_DISABLE_TT_BEST_MOVE_ORDERING
             tt_move = &tt_entry->best_move;
+#endif
 #ifdef RUTO_SEARCH_PROFILE
             ++search_profile_data.tt_best_move_uses;
 #endif
@@ -291,15 +297,82 @@ int Searcher::negamax(Position& position, int depth, int alpha, int beta, int pl
     bool searched = false;
     int searched_moves = 0;
     const bool use_quiet_ordering = depth > 1;
+    const Move* excluded_move = nullptr;
+    if (tt_move != nullptr) {
+        // TT手は最優先で1手だけ試す。beta cutできればMovePicker構築と全疑似合法手生成を避けられる。
+        const Position::KingSafety safety = position.king_safety(position.side_to_move());
+        const bool legal = safety.in_check
+            ? position.is_legal_candidate(*tt_move, true)
+            : position.is_legal_candidate_fast(*tt_move, true, safety.pinned);
+        if (legal) {
+            UndoState undo;
+#ifdef RUTO_SEARCH_PROFILE
+            const auto make_started = std::chrono::steady_clock::now();
+            const bool made = position.make_move(*tt_move, undo);
+            search_profile_data.make_ns += profile_elapsed_ns(make_started);
+            ++search_profile_data.make_calls;
+            if (!made) {
+                ++search_profile_data.make_failed;
+            }
+#else
+            const bool made = position.make_move(*tt_move, undo);
+#endif
+            if (made) {
+                ++searched_moves;
+                searched = true;
+                const int score = -negamax(position, depth - 1, -beta, -alpha, ply + 1);
+#ifdef RUTO_SEARCH_PROFILE
+                const auto unmake_started = std::chrono::steady_clock::now();
+                position.unmake_move(*tt_move, undo);
+                search_profile_data.unmake_ns += profile_elapsed_ns(unmake_started);
+                ++search_profile_data.unmake_calls;
+#else
+                position.unmake_move(*tt_move, undo);
+#endif
+                excluded_move = tt_move;
+                if (stopped_) {
+                    return 0;
+                }
+                best = score;
+                best_move = *tt_move;
+                has_best_move = true;
+                if (score > alpha) {
+                    alpha = score;
+                }
+                if (alpha >= beta) {
+#ifdef RUTO_SEARCH_PROFILE
+                    ++search_profile_data.beta_cutoffs;
+                    ++search_profile_data.depth_beta_cutoffs[depth_bucket];
+                    ++search_profile_data.first_move_beta_cutoffs;
+                    ++search_profile_data.depth_first_move_beta_cutoffs[depth_bucket];
+                    search_profile_data.searched_moves += searched_moves;
+                    search_profile_data.depth_searched_moves[depth_bucket] += searched_moves;
+#endif
+                    if (is_quiet_move(position, *tt_move)) {
+#ifndef RUTO_DISABLE_KILLER_ORDERING
+                        store_killer(ply, *tt_move);
+#endif
+#ifndef RUTO_DISABLE_HISTORY_ORDERING
+                        update_history(position, *tt_move, depth);
+#endif
+                    }
+                    store_tt(tt_key, depth, best, TTLowerBound, &best_move);
+                    return best;
+                }
+            }
+        }
+    }
 #ifdef RUTO_SEARCH_PROFILE
     const auto picker_started = std::chrono::steady_clock::now();
 #endif
     MovePicker picker(
         position,
-        tt_move,
+        excluded_move == nullptr ? tt_move : nullptr,
         use_quiet_ordering ? killer_at(ply, 0) : nullptr,
         use_quiet_ordering ? killer_at(ply, 1) : nullptr,
-        use_quiet_ordering ? &history_ : nullptr
+        use_quiet_ordering ? &history_ : nullptr,
+        true,
+        excluded_move
     );
 #ifdef RUTO_SEARCH_PROFILE
     search_profile_data.picker_build_ns += profile_elapsed_ns(picker_started);
