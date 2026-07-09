@@ -176,6 +176,16 @@ private:
     void add_quiet_slide_moves(MoveList& moves, int from, int file_delta,
                                int rank_delta) const;
     void add_quiet_move(MoveList& moves, int from, int to) const;
+    void generate_tactical_pseudo_legal_moves(
+        MoveList& moves,
+        std::array<std::int8_t, 81>& piece_squares,
+        int& piece_count
+    ) const;
+    void generate_quiet_pseudo_legal_moves_from_squares(
+        MoveList& moves,
+        const std::array<std::int8_t, 81>& piece_squares,
+        int piece_count
+    ) const;
     void add_drop_moves(MoveList& moves) const;
     MoveList generate_legal_moves(bool enforce_pawn_drop_mate);
     // 反則・王手・攻撃判定。

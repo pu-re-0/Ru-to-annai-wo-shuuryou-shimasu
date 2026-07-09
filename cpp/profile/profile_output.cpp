@@ -419,6 +419,38 @@ void print_search_profile(const Position& position, int depth) {
                   : 0.0)
               << " quiet_beta_cutoffs=" << profile.quiescence_quiet_beta_cutoffs
               << std::endl;
+    std::cout << "info string normal_move_waste_summary"
+              << " generated=" << profile.normal_generated_moves
+              << " generated_quiet=" << profile.normal_generated_quiet_moves
+              << " generated_drop=" << profile.normal_generated_drop_moves
+              << " generated_capture=" << profile.normal_generated_capture_moves
+              << " generated_promote=" << profile.normal_generated_promote_moves
+              << " considered=" << profile.normal_considered_moves
+              << " searched=" << profile.searched_moves
+              << " illegal=" << profile.normal_illegal_moves
+              << " unconsidered_after_cutoff="
+              << profile.normal_unconsidered_after_cutoff
+              << " unconsidered_quiet=" << profile.normal_unconsidered_quiet_moves
+              << " unconsidered_drop=" << profile.normal_unconsidered_drop_moves
+              << " unconsidered_capture=" << profile.normal_unconsidered_capture_moves
+              << " unconsidered_promote=" << profile.normal_unconsidered_promote_moves
+              << " unconsidered_rate="
+              << (profile.normal_generated_moves > 0
+                  ? static_cast<double>(profile.normal_unconsidered_after_cutoff) /
+                        profile.normal_generated_moves
+                  : 0.0)
+              << " illegal_rate="
+              << (profile.normal_considered_moves > 0
+                  ? static_cast<double>(profile.normal_illegal_moves) /
+                        profile.normal_considered_moves
+                  : 0.0)
+              << std::endl;
+    for (const std::string& move : profile.normal_unconsidered_samples) {
+        std::cout << "info string normal_unconsidered_sample move=" << move << std::endl;
+    }
+    for (const std::string& move : profile.normal_illegal_samples) {
+        std::cout << "info string normal_illegal_sample move=" << move << std::endl;
+    }
 
     const MovegenProfile& movegen = movegen_profile();
     std::cout << "info string movegen_profile_summary"

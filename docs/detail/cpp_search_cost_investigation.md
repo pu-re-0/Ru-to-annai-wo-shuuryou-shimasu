@@ -201,3 +201,129 @@ OFF: aggregate 6,869,212 nodes / 0 qnodes / 6,869,212 total_nodes / 6.86 Mnps / 
 通常ノード基準の Mnps は静止探索の裏側コストを過大に悪く見せるため、
 静止探索 ON/OFF や静止探索内部の改善比較では `total_Mnps` も併用する。
 現状の主な無駄は tactical 候補を一括生成してから legality / cutoff で捨てる部分で、次の候補は静止探索側の staged generation と capture ordering。
+
+## 通常探索で読まれずに残る手
+
+2026-07-09 に `RUTO_SEARCH_PROFILE` へ通常探索側の MovePicker waste 計測を追加した。
+ここでの `generated` は通常探索の MovePicker が生成した疑似合法手数、
+`considered` は合法判定まで進んだ候補数、
+`searched` は実際に make/negamax まで進んだ手数、
+`unconsidered_after_cutoff` は beta cutoff 後に生成済みのまま残った候補数。
+同じ局面・同じUSI手でも探索木上の別ノードで何度も数える。
+
+標準5ケース depth 6 の合計:
+
+```text
+generated=15,711,336
+considered=5,876,087
+searched=5,629,177
+illegal=276,590
+unconsidered_after_cutoff=9,821,584
+unconsidered_rate=62.5%
+illegal_rate=4.7%
+searched/generated=35.8%
+```
+
+`unconsidered_after_cutoff` の手種別:
+
+```text
+quiet=5,269,699   53.7%
+drop=3,858,595    39.3%
+promote=435,584    4.4%
+capture=257,706    2.6%
+```
+
+局面別:
+
+```text
+case,generated,searched,illegal,unconsidered_after_cutoff,unconsidered_rate,unconsidered_quiet,unconsidered_drop,unconsidered_capture,unconsidered_promote
+startpos,330055,94201,7198,229629,69.6%,190089,31280,2346,5914
+bishop_capture_after_pawn_pushes,1318544,107235,12851,1200881,91.1%,511728,608513,22940,57700
+post_bishop_exchange_bad_66pawn,12447574,5235206,231448,6990223,56.2%,3665753,2757530,216978,349962
+rook_captures_loose_pawn,28664,14304,1065,13734,47.9%,11291,1752,90,601
+after_common_opening_moves,1586499,178231,24028,1387117,87.4%,890838,459520,15352,21407
+```
+
+サンプルを見ると、cutoff 後に残る候補は `7a7b`, `6a6b`, `8b9b` のような静かな駒移動や、
+持ち駒あり局面での大量の打ち駒候補が中心。
+捕獲手は残り候補の 2.6% だけなので、通常探索側の主な無駄は「悪そうな捕獲を読んだ」ことではなく、
+quiet/drop を一括生成した直後に先行手で cutoff して、後続候補を読む前に捨てること。
+
+この結果から、通常探索側の次候補は:
+
+1. quiet/drop の staged generation
+   - TT手・history上位手を先に試し、cutoff できたら残りの quiet/drop 生成を避ける。
+2. 打ち駒生成の段階分け
+   - 持ち駒あり局面では drop が未確認残り候補の約4割を占める。
+3. capture/promotion は優先度低め
+   - 未確認残り候補では capture + promote が約7%なので、通常探索の生成コスト対策としては quiet/drop より後。
+
+## quiet/drop staged generation 後の再測定
+
+2026-07-09 に quiet/drop staged generation と自駒マス一覧再利用を入れた後で再測定した。
+
+通常 O3 ビルド、標準5ケース depth 6:
+
+```text
+case,depth,nodes,qnodes,total_nodes,Mnps,total_Mnps,depth_nodes
+startpos,6,69322,52629,121951,0.86,1.51,1:30;2:89;3:967;4:5437;5:16024;6:46775
+bishop_capture_after_pawn_pushes,6,83959,54184,138143,0.90,1.48,1:39;2:142;3:1376;4:3590;5:28387;6:50425
+post_bishop_exchange_bad_66pawn,6,1389542,1175439,2564981,2.81,5.19,1:79;2:321;3:4702;4:48227;5:157921;6:1178292
+rook_captures_loose_pawn,6,13538,8853,22391,0.23,0.39,1:9;2:33;3:287;4:538;5:5171;6:7500
+after_common_opening_moves,6,121920,88215,210135,1.24,2.13,1:40;2:146;3:1435;4:5543;5:30464;6:84292
+aggregate,,1678281,1379320,3057601,2.04,3.71,
+```
+
+静止探索導入直後の通常 O3 depth 6 は aggregate
+`5,630,359 nodes / 5,402,487 qnodes / 11,032,846 total_nodes / 3.29 Mnps / 6.46 total_Mnps`。
+staged generation 後は探索順が変わって探索木も変わるため速度だけの比較ではないが、
+depth 6 の総訪問局面数は約72%減った。
+一方で `total_Mnps` は落ちているため、局面あたりの処理は重くなっている。
+
+`RUTO_SEARCH_PROFILE` の通常探索 waste depth 6 合計:
+
+```text
+generated=4,856,896
+considered=1,845,713
+searched=1,677,102
+illegal=192,866
+unconsidered_after_cutoff=3,002,531
+unconsidered_rate=61.8%
+illegal_rate=10.4%
+searched/generated=34.5%
+```
+
+前回比:
+
+```text
+generated: 15,711,336 -> 4,856,896  30.9%
+considered: 5,876,087 -> 1,845,713  31.4%
+searched: 5,629,177 -> 1,677,102  29.8%
+illegal: 276,590 -> 192,866  69.7%
+unconsidered_after_cutoff: 9,821,584 -> 3,002,531  30.6%
+```
+
+`unconsidered_after_cutoff` の手種別:
+
+```text
+quiet=1,127,186    37.5%  before比 21.4%
+drop=1,350,989     45.0%  before比 35.0%
+capture=228,592     7.6%  before比 88.7%
+promote=295,764     9.9%  before比 67.9%
+```
+
+quiet/drop は狙いどおり大きく減った。
+残りの未確認候補では drop の比率が最大になり、capture/promote の比率も相対的に上がった。
+次を見るなら、drop のさらに細かい staged generation、または tactical 側の ordering / 生成段階化。
+
+通常 O3 ビルド、標準5ケース depth 7:
+
+```text
+case,depth,nodes,qnodes,total_nodes,Mnps,total_Mnps,depth_nodes
+startpos,7,433899,346131,780030,2.76,4.96,1:30;2:89;3:967;4:5437;5:16024;6:46775;7:364577
+bishop_capture_after_pawn_pushes,7,931558,787781,1719339,3.07,5.66,1:39;2:142;3:1376;4:3590;5:28387;6:50425;7:847599
+post_bishop_exchange_bad_66pawn,7,9384601,8075247,17459848,3.86,7.18,1:79;2:321;3:4702;4:48227;5:157921;6:1178292;7:7995059
+rook_captures_loose_pawn,7,67769,55604,123373,1.02,1.86,1:9;2:33;3:287;4:538;5:5171;6:7500;7:54231
+after_common_opening_moves,7,758968,627877,1386845,2.90,5.31,1:40;2:146;3:1435;4:5543;5:30464;6:84292;7:637048
+aggregate,,11576795,9892640,21469435,3.59,6.67,
+```

@@ -461,6 +461,7 @@ int Searcher::negamax(Position& position, int depth, int alpha, int beta, int pl
         if (alpha >= beta) {
             // beta以上なら相手はこの局面を選ばないため、残りの手は読まない。
 #ifdef RUTO_SEARCH_PROFILE
+            picker.profile_count_unconsidered_after_cutoff(position);
             ++search_profile_data.beta_cutoffs;
             ++search_profile_data.depth_beta_cutoffs[depth_bucket];
             if (searched_moves == 1) {

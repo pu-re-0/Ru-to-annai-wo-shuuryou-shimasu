@@ -71,6 +71,10 @@ public:
 
     bool next(Move& move);
 
+#ifdef RUTO_SEARCH_PROFILE
+    void profile_count_unconsidered_after_cutoff(const Position& position) const;
+#endif
+
 #ifdef RUTO_ORDERING_STATS
     static std::vector<MoveOrderDebugEntry> debug_current_order(
         Position position,
@@ -83,9 +87,18 @@ public:
 #endif
 
 private:
+    enum class ProfileMoveKind {
+        Drop,
+        Promote,
+        Capture,
+        Quiet,
+    };
+
     // 通常探索では局面ヒントとhistoryだけを採点し、tactical評価は静止探索側へ寄せる。
     const MoveList* moves_ = nullptr;
     MoveList generated_moves_;
+    std::array<std::int8_t, 81> movegen_piece_squares_{};
+    int movegen_piece_count_ = 0;
     Position* legal_position_ = nullptr;
     Position::KingSafety legal_safety_{};
     const Position* scoring_position_ = nullptr;
@@ -95,6 +108,9 @@ private:
     std::array<ScoredMove, MaxMoves> tactical_moves_;
     std::array<ScoredMove, MaxMoves> quiet_ordered_moves_;
     std::array<bool, MaxMoves> is_ordered_;
+#ifdef RUTO_SEARCH_PROFILE
+    std::array<bool, MaxMoves> profile_considered_;
+#endif
     int tactical_current_ = 0;
     int tactical_count_ = 0;
     int quiet_ordered_current_ = 0;
@@ -124,6 +140,11 @@ private:
     int score_move(const Position& position, const Move& move,
                    const Move* preferred_move,
                    const HistoryTable* history) const;
+#ifdef RUTO_SEARCH_PROFILE
+    static ProfileMoveKind profile_move_kind(const Position& position, const Move& move);
+    static void count_profile_generated_move(const Position& position, const Move& move);
+    static void count_profile_unconsidered_move(const Position& position, const Move& move);
+#endif
 #ifdef RUTO_ORDERING_STATS
     static bool debug_is_quiet(const Position& position, const Move& move);
     static std::string debug_stage_for_move(const Position& position, const Move& move,

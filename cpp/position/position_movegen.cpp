@@ -198,6 +198,104 @@ MoveList Position::generate_tactical_pseudo_legal_moves() const {
     return moves;
 }
 
+void Position::generate_tactical_pseudo_legal_moves(
+    MoveList& moves,
+    std::array<std::int8_t, 81>& piece_squares,
+    int& piece_count
+) const {
+#ifdef RUTO_SEARCH_PROFILE
+    const auto pseudo_started = std::chrono::steady_clock::now();
+#endif
+    moves = MoveList{};
+    piece_count = 0;
+
+    // MovePicker用。tactical生成時の盤面走査で自駒マスを保存し、quiet段で再走査を避ける。
+    for (int square = 0; square < 81; ++square) {
+        const Piece piece = board_[square];
+        if (piece.type() == Empty || piece.color() != side_to_move_) {
+            continue;
+        }
+        piece_squares[piece_count++] = static_cast<std::int8_t>(square);
+
+        const int forward = piece.color() == Black ? -1 : 1;
+        switch (piece.type()) {
+            case Pawn:
+                add_tactical_step_move(moves, square, 0, forward);
+                break;
+            case Lance:
+                add_tactical_slide_moves(moves, square, 0, forward);
+                break;
+            case Knight:
+                add_tactical_step_move(moves, square, -1, forward * 2);
+                add_tactical_step_move(moves, square, 1, forward * 2);
+                break;
+            case Silver:
+                add_tactical_step_move(moves, square, -1, forward);
+                add_tactical_step_move(moves, square, 0, forward);
+                add_tactical_step_move(moves, square, 1, forward);
+                add_tactical_step_move(moves, square, -1, -forward);
+                add_tactical_step_move(moves, square, 1, -forward);
+                break;
+            case Gold:
+            case PromPawn:
+            case PromLance:
+            case PromKnight:
+            case PromSilver:
+                add_tactical_step_move(moves, square, -1, forward);
+                add_tactical_step_move(moves, square, 0, forward);
+                add_tactical_step_move(moves, square, 1, forward);
+                add_tactical_step_move(moves, square, -1, 0);
+                add_tactical_step_move(moves, square, 1, 0);
+                add_tactical_step_move(moves, square, 0, -forward);
+                break;
+            case Bishop:
+            case PromBishop:
+                add_tactical_slide_moves(moves, square, -1, -1);
+                add_tactical_slide_moves(moves, square, -1, 1);
+                add_tactical_slide_moves(moves, square, 1, -1);
+                add_tactical_slide_moves(moves, square, 1, 1);
+                if (piece.type() == PromBishop) {
+                    add_tactical_step_move(moves, square, -1, 0);
+                    add_tactical_step_move(moves, square, 1, 0);
+                    add_tactical_step_move(moves, square, 0, -1);
+                    add_tactical_step_move(moves, square, 0, 1);
+                }
+                break;
+            case Rook:
+            case PromRook:
+                add_tactical_slide_moves(moves, square, -1, 0);
+                add_tactical_slide_moves(moves, square, 1, 0);
+                add_tactical_slide_moves(moves, square, 0, -1);
+                add_tactical_slide_moves(moves, square, 0, 1);
+                if (piece.type() == PromRook) {
+                    add_tactical_step_move(moves, square, -1, -1);
+                    add_tactical_step_move(moves, square, -1, 1);
+                    add_tactical_step_move(moves, square, 1, -1);
+                    add_tactical_step_move(moves, square, 1, 1);
+                }
+                break;
+            case King:
+                add_tactical_step_move(moves, square, -1, -1);
+                add_tactical_step_move(moves, square, -1, 0);
+                add_tactical_step_move(moves, square, -1, 1);
+                add_tactical_step_move(moves, square, 0, -1);
+                add_tactical_step_move(moves, square, 0, 1);
+                add_tactical_step_move(moves, square, 1, -1);
+                add_tactical_step_move(moves, square, 1, 0);
+                add_tactical_step_move(moves, square, 1, 1);
+                break;
+            default:
+                break;
+        }
+    }
+
+#ifdef RUTO_SEARCH_PROFILE
+    movegen_profile_data.pseudo_ns += profile_elapsed_ns(pseudo_started);
+    ++movegen_profile_data.pseudo_calls;
+    movegen_profile_data.pseudo_moves += moves.count;
+#endif
+}
+
 MoveList Position::generate_quiet_pseudo_legal_moves() const {
 #ifdef RUTO_SEARCH_PROFILE
     const auto pseudo_started = std::chrono::steady_clock::now();
@@ -290,6 +388,103 @@ MoveList Position::generate_quiet_pseudo_legal_moves() const {
     movegen_profile_data.pseudo_moves += moves.count;
 #endif
     return moves;
+}
+
+void Position::generate_quiet_pseudo_legal_moves_from_squares(
+    MoveList& moves,
+    const std::array<std::int8_t, 81>& piece_squares,
+    int piece_count
+) const {
+#ifdef RUTO_SEARCH_PROFILE
+    const auto pseudo_started = std::chrono::steady_clock::now();
+#endif
+    moves = MoveList{};
+
+    // tactical生成時に保存した自駒マスだけをなぞり、81マスの再走査を避ける。
+    for (int i = 0; i < piece_count; ++i) {
+        const int square = piece_squares[i];
+        const Piece piece = board_[square];
+        if (piece.type() == Empty || piece.color() != side_to_move_) {
+            continue;
+        }
+
+        const int forward = piece.color() == Black ? -1 : 1;
+        switch (piece.type()) {
+            case Pawn:
+                add_quiet_step_move(moves, square, 0, forward);
+                break;
+            case Lance:
+                add_quiet_slide_moves(moves, square, 0, forward);
+                break;
+            case Knight:
+                add_quiet_step_move(moves, square, -1, forward * 2);
+                add_quiet_step_move(moves, square, 1, forward * 2);
+                break;
+            case Silver:
+                add_quiet_step_move(moves, square, -1, forward);
+                add_quiet_step_move(moves, square, 0, forward);
+                add_quiet_step_move(moves, square, 1, forward);
+                add_quiet_step_move(moves, square, -1, -forward);
+                add_quiet_step_move(moves, square, 1, -forward);
+                break;
+            case Gold:
+            case PromPawn:
+            case PromLance:
+            case PromKnight:
+            case PromSilver:
+                add_quiet_step_move(moves, square, -1, forward);
+                add_quiet_step_move(moves, square, 0, forward);
+                add_quiet_step_move(moves, square, 1, forward);
+                add_quiet_step_move(moves, square, -1, 0);
+                add_quiet_step_move(moves, square, 1, 0);
+                add_quiet_step_move(moves, square, 0, -forward);
+                break;
+            case Bishop:
+            case PromBishop:
+                add_quiet_slide_moves(moves, square, -1, -1);
+                add_quiet_slide_moves(moves, square, -1, 1);
+                add_quiet_slide_moves(moves, square, 1, -1);
+                add_quiet_slide_moves(moves, square, 1, 1);
+                if (piece.type() == PromBishop) {
+                    add_quiet_step_move(moves, square, -1, 0);
+                    add_quiet_step_move(moves, square, 1, 0);
+                    add_quiet_step_move(moves, square, 0, -1);
+                    add_quiet_step_move(moves, square, 0, 1);
+                }
+                break;
+            case Rook:
+            case PromRook:
+                add_quiet_slide_moves(moves, square, -1, 0);
+                add_quiet_slide_moves(moves, square, 1, 0);
+                add_quiet_slide_moves(moves, square, 0, -1);
+                add_quiet_slide_moves(moves, square, 0, 1);
+                if (piece.type() == PromRook) {
+                    add_quiet_step_move(moves, square, -1, -1);
+                    add_quiet_step_move(moves, square, -1, 1);
+                    add_quiet_step_move(moves, square, 1, -1);
+                    add_quiet_step_move(moves, square, 1, 1);
+                }
+                break;
+            case King:
+                add_quiet_step_move(moves, square, -1, -1);
+                add_quiet_step_move(moves, square, -1, 0);
+                add_quiet_step_move(moves, square, -1, 1);
+                add_quiet_step_move(moves, square, 0, -1);
+                add_quiet_step_move(moves, square, 0, 1);
+                add_quiet_step_move(moves, square, 1, -1);
+                add_quiet_step_move(moves, square, 1, 0);
+                add_quiet_step_move(moves, square, 1, 1);
+                break;
+            default:
+                break;
+        }
+    }
+
+#ifdef RUTO_SEARCH_PROFILE
+    movegen_profile_data.pseudo_ns += profile_elapsed_ns(pseudo_started);
+    ++movegen_profile_data.pseudo_calls;
+    movegen_profile_data.pseudo_moves += moves.count;
+#endif
 }
 
 MoveList Position::generate_legal_moves() {

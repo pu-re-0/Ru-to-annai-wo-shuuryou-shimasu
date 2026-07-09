@@ -7,6 +7,8 @@
 
 #include <array>
 #include <chrono>
+#include <string>
+#include <vector>
 
 namespace ruto {
 
@@ -31,6 +33,20 @@ struct SearchProfile {
     long long interior_nodes = 0;
     long long no_legal_nodes = 0;
     long long searched_moves = 0;
+    long long normal_generated_moves = 0;
+    long long normal_generated_drop_moves = 0;
+    long long normal_generated_promote_moves = 0;
+    long long normal_generated_capture_moves = 0;
+    long long normal_generated_quiet_moves = 0;
+    long long normal_considered_moves = 0;
+    long long normal_illegal_moves = 0;
+    long long normal_unconsidered_after_cutoff = 0;
+    long long normal_unconsidered_drop_moves = 0;
+    long long normal_unconsidered_promote_moves = 0;
+    long long normal_unconsidered_capture_moves = 0;
+    long long normal_unconsidered_quiet_moves = 0;
+    std::vector<std::string> normal_illegal_samples;
+    std::vector<std::string> normal_unconsidered_samples;
     long long quiescence_root_calls = 0;
     long long quiescence_root_ns = 0;
     long long quiescence_calls = 0;

@@ -1,5 +1,7 @@
 #include "move_ordering.hpp"
 
+#include "profile.hpp"
+
 #include <algorithm>
 
 namespace ruto {
@@ -11,6 +13,10 @@ constexpr int MAX_HISTORY_SCORE = 50'000;
 
 #ifdef RUTO_ORDERING_STATS
 OrderingStats stats;
+#endif
+
+#ifdef RUTO_SEARCH_PROFILE
+constexpr int ProfileSampleLimit = 32;
 #endif
 
 }  // namespace
@@ -68,11 +74,14 @@ MovePicker::MovePicker(Position& position, const Move* preferred_move,
                        bool enforce_pawn_drop_mate,
                        const Move* excluded_move)
     : moves_(&generated_moves_),
-      generated_moves_(position.generate_pseudo_legal_moves()),
       legal_position_(&position),
       legal_safety_(position.king_safety(position.side_to_move())),
       legal_filter_(true),
-      enforce_pawn_drop_mate_(enforce_pawn_drop_mate) {
+      enforce_pawn_drop_mate_(enforce_pawn_drop_mate),
+      lazy_full_generation_(true) {
+    position.generate_tactical_pseudo_legal_moves(
+        generated_moves_, movegen_piece_squares_, movegen_piece_count_
+    );
     initialize(position, generated_moves_, preferred_move, history, excluded_move);
 }
 
@@ -89,24 +98,28 @@ void MovePicker::initialize(const Position& position, const MoveList& moves,
     const int count = moves.size();
     for (int i = 0; i < count; ++i) {
         is_ordered_[i] = false;
+#ifdef RUTO_SEARCH_PROFILE
+        profile_considered_[i] = false;
+        count_profile_generated_move(position, moves.moves[i]);
+#endif
         if (excluded_move != nullptr && same_move(moves.moves[i], *excluded_move)) {
             is_ordered_[i] = true;
-            continue;
-        }
-
-        // preferredだけは全手生成後の採点を待たずに先に試す。
-        if (!is_tactical(position, moves.moves[i], preferred_move)) {
+#ifdef RUTO_SEARCH_PROFILE
+            profile_considered_[i] = true;
+#endif
             continue;
         }
 
         const int score = score_move(position, moves.moves[i], preferred_move, history);
-        if (score > 0) {
+        if (lazy_full_generation_ || is_tactical(position, moves.moves[i], preferred_move)) {
             tactical_moves_[tactical_count_].index = i;
             tactical_moves_[tactical_count_].score = score;
             is_ordered_[i] = true;
             ++tactical_count_;
 #ifdef RUTO_ORDERING_STATS
-            ++stats.ordered_moves;
+            if (score > 0) {
+                ++stats.ordered_moves;
+            }
 #endif
         }
     }
@@ -143,6 +156,10 @@ bool MovePicker::next(Move& move) {
             ++quiet_scan_;
             if (!is_ordered_[index]) {
                 move = moves_->moves[index];
+#ifdef RUTO_SEARCH_PROFILE
+                profile_considered_[index] = true;
+                ++search_profile_data.normal_considered_moves;
+#endif
                 if (!is_legal(move)) {
                     continue;
                 }
@@ -163,11 +180,10 @@ bool MovePicker::next(Move& move) {
 }
 
 bool MovePicker::next_direct_preferred(Move& move) {
-#ifndef RUTO_ENABLE_SPLIT_MOVEGEN
-    (void)move;
-    return false;
-#else
     if (quiet_preferred_move_ == nullptr || direct_preferred_used_) {
+        return false;
+    }
+    if (!lazy_full_generation_) {
         return false;
     }
     if (excluded_move_ != nullptr && same_move(*quiet_preferred_move_, *excluded_move_)) {
@@ -194,14 +210,12 @@ bool MovePicker::next_direct_preferred(Move& move) {
     ++stats.ordered_next;
 #endif
     return true;
-#endif
 }
 
 bool MovePicker::is_direct_preferred_candidate(const Move& move) const {
-#ifndef RUTO_ENABLE_SPLIT_MOVEGEN
-    (void)move;
-    return false;
-#else
+    if (!lazy_full_generation_ || legal_position_ == nullptr) {
+        return false;
+    }
     if (move.promote) {
         return false;
     }
@@ -234,7 +248,6 @@ bool MovePicker::is_direct_preferred_candidate(const Move& move) const {
         return false;
     }
     return legal_position_->attacks_square_from(move.from, moving, move.to);
-#endif
 }
 
 bool MovePicker::next_scored(Move& move,
@@ -253,7 +266,14 @@ bool MovePicker::next_scored(Move& move,
         }
         std::swap(scored_moves[current], scored_moves[best_index]);
         move = moves_->moves[scored_moves[current].index];
+#ifdef RUTO_SEARCH_PROFILE
+        const int move_index = scored_moves[current].index;
+#endif
         ++current;
+#ifdef RUTO_SEARCH_PROFILE
+        profile_considered_[move_index] = true;
+        ++search_profile_data.normal_considered_moves;
+#endif
         if (!is_legal(move)) {
             continue;
         }
@@ -308,26 +328,32 @@ void MovePicker::initialize_quiet_scored() {
 }
 
 void MovePicker::initialize_full_generation() {
-#ifndef RUTO_ENABLE_SPLIT_MOVEGEN
-    return;
-#else
     if (!lazy_full_generation_ || full_generation_initialized_) {
         return;
     }
     full_generation_initialized_ = true;
 
-    generated_moves_ = legal_position_->generate_quiet_pseudo_legal_moves();
+    legal_position_->generate_quiet_pseudo_legal_moves_from_squares(
+        generated_moves_, movegen_piece_squares_, movegen_piece_count_
+    );
+    legal_position_->add_drop_moves(generated_moves_);
     const int count = generated_moves_.size();
     for (int i = 0; i < count; ++i) {
         const Move& move = generated_moves_.moves[i];
         is_ordered_[i] = excluded_move_ != nullptr && same_move(move, *excluded_move_);
+#ifdef RUTO_SEARCH_PROFILE
+        profile_considered_[i] = is_ordered_[i];
+        count_profile_generated_move(*legal_position_, move);
+#endif
         if (!is_ordered_[i] && direct_preferred_used_ && quiet_preferred_move_ != nullptr &&
             same_move(move, *quiet_preferred_move_)) {
             is_ordered_[i] = true;
+#ifdef RUTO_SEARCH_PROFILE
+            profile_considered_[i] = true;
+#endif
         }
     }
     quiet_scan_ = 0;
-#endif
 }
 
 bool MovePicker::current_moves_include(const Move& move) const {
@@ -488,12 +514,105 @@ bool MovePicker::is_legal(const Move& move) {
         return true;
     }
     if (legal_safety_.in_check) {
-        return legal_position_->is_legal_candidate(move, enforce_pawn_drop_mate_);
+        const bool legal = legal_position_->is_legal_candidate(move, enforce_pawn_drop_mate_);
+#ifdef RUTO_SEARCH_PROFILE
+        if (!legal) {
+            ++search_profile_data.normal_illegal_moves;
+            if (static_cast<int>(search_profile_data.normal_illegal_samples.size()) <
+                ProfileSampleLimit) {
+                search_profile_data.normal_illegal_samples.push_back(
+                    legal_position_->move_to_usi(move)
+                );
+            }
+        }
+#endif
+        return legal;
     }
-    return legal_position_->is_legal_candidate_fast(
+    const bool legal = legal_position_->is_legal_candidate_fast(
         move, enforce_pawn_drop_mate_, legal_safety_.pinned
     );
+#ifdef RUTO_SEARCH_PROFILE
+    if (!legal) {
+        ++search_profile_data.normal_illegal_moves;
+        if (static_cast<int>(search_profile_data.normal_illegal_samples.size()) <
+            ProfileSampleLimit) {
+            search_profile_data.normal_illegal_samples.push_back(
+                legal_position_->move_to_usi(move)
+            );
+        }
+    }
+#endif
+    return legal;
 }
+
+#ifdef RUTO_SEARCH_PROFILE
+MovePicker::ProfileMoveKind MovePicker::profile_move_kind(const Position& position,
+                                                          const Move& move) {
+    if (move.is_drop()) {
+        return ProfileMoveKind::Drop;
+    }
+    if (move.promote) {
+        return ProfileMoveKind::Promote;
+    }
+    if (move.to >= 0 && move.to < 81 && position.board_[move.to].type() != Empty) {
+        return ProfileMoveKind::Capture;
+    }
+    return ProfileMoveKind::Quiet;
+}
+
+void MovePicker::count_profile_generated_move(const Position& position, const Move& move) {
+    ++search_profile_data.normal_generated_moves;
+    switch (profile_move_kind(position, move)) {
+        case ProfileMoveKind::Drop:
+            ++search_profile_data.normal_generated_drop_moves;
+            break;
+        case ProfileMoveKind::Promote:
+            ++search_profile_data.normal_generated_promote_moves;
+            break;
+        case ProfileMoveKind::Capture:
+            ++search_profile_data.normal_generated_capture_moves;
+            break;
+        case ProfileMoveKind::Quiet:
+            ++search_profile_data.normal_generated_quiet_moves;
+            break;
+    }
+}
+
+void MovePicker::count_profile_unconsidered_move(const Position& position, const Move& move) {
+    ++search_profile_data.normal_unconsidered_after_cutoff;
+    switch (profile_move_kind(position, move)) {
+        case ProfileMoveKind::Drop:
+            ++search_profile_data.normal_unconsidered_drop_moves;
+            break;
+        case ProfileMoveKind::Promote:
+            ++search_profile_data.normal_unconsidered_promote_moves;
+            break;
+        case ProfileMoveKind::Capture:
+            ++search_profile_data.normal_unconsidered_capture_moves;
+            break;
+        case ProfileMoveKind::Quiet:
+            ++search_profile_data.normal_unconsidered_quiet_moves;
+            break;
+    }
+    if (static_cast<int>(search_profile_data.normal_unconsidered_samples.size()) <
+        ProfileSampleLimit) {
+        search_profile_data.normal_unconsidered_samples.push_back(position.move_to_usi(move));
+    }
+}
+
+void MovePicker::profile_count_unconsidered_after_cutoff(const Position& position) const {
+    // Profile-only: after a beta cutoff, generated candidates that were never
+    // legality-checked are pure move-generation/order overhead.
+    if (moves_ == nullptr) {
+        return;
+    }
+    for (int i = 0; i < moves_->size(); ++i) {
+        if (!profile_considered_[i]) {
+            count_profile_unconsidered_move(position, moves_->moves[i]);
+        }
+    }
+}
+#endif
 
 int MovePicker::score_move(const Position& position, const Move& move,
                            const Move* preferred_move,
