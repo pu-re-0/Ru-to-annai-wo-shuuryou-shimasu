@@ -29,24 +29,30 @@ Mate Attraction / PhiOpen 系のroot ordering実験は標準探索から外し�
 ```text
 cpp/
   Makefile
+  README.md      C++ backendのサブディレクトリ分類
   main.cpp       標準入力プロトコル、基本debugコマンド、探索呼び出し
-  position.hpp   局面、駒、手、UndoState、MoveList
-  position_common.hpp  小さい共通ヘルパ
-  position.cpp   局面初期化、make/unmake、material差分、Zobrist hash差分更新
-  position_io.cpp   SFEN/USI読み込み、USI move文字列変換
-  position_movegen.cpp   擬似合法手生成、合法手フィルタ、打ち歩詰め判定
-  position_attack.cpp   王手判定、利き判定、ピン判定、玉位置参照
-  position_rules.cpp   昇格、駒種変換、駒価値、盤内判定などのルール小関数
-  move_ordering.hpp  MovePicker / ScoredMove
-  move_ordering.cpp  previous best、TT best、捕獲、成り、killer/historyの探索順スコア
-  search.hpp     SearchResult / Searcher
-  search.cpp     反復深化、root探索、negamax + alpha-beta
-  search_tt.cpp  置換表 probe/store
-  search_ordering.cpp  killer/history更新、quiet move判定
-  profile.hpp    探索・手生成profileの型定義
-  profile.cpp    profile集計値の実体、reset/accessor、時間計測helper
-  profile_output.hpp  debug profile出力の宣言
-  profile_output.cpp  debug ordering/searchprofileのUSI出力
+  position/
+    position.hpp   局面、駒、手、UndoState、MoveList
+    position_common.hpp  小さい共通ヘルパ
+    position.cpp   局面初期化、make/unmake、material差分、Zobrist hash差分更新
+    position_io.cpp   SFEN/USI読み込み、USI move文字列変換
+    position_movegen.cpp   擬似合法手生成、合法手フィルタ、打ち歩詰め判定
+    position_attack.cpp   王手判定、利き判定、ピン判定、玉位置参照
+    position_rules.cpp   昇格、駒種変換、駒価値、盤内判定などのルール小関数
+  search/
+    move_ordering.hpp  MovePicker / ScoredMove
+    move_ordering.cpp  previous best、TT best、historyの探索順スコア
+    search.hpp     SearchResult / Searcher
+    search.cpp     反復深化、root探索、negamax + alpha-beta
+    search_quiescence.cpp  静止探索
+    search_stability.cpp   王周辺安定度評価と静止探索quiet extension判定
+    search_tt.cpp  置換表 probe/store
+    search_ordering.cpp  history更新、quiet move判定
+  profile/
+    profile.hpp    探索・手生成profileの型定義
+    profile.cpp    profile集計値の実体、reset/accessor、時間計測helper
+    profile_output.hpp  debug profile出力の宣言
+    profile_output.cpp  debug ordering/searchprofileのUSI出力
 ```
 
 Python接続側:
@@ -94,14 +100,17 @@ quit
 
 ```text
 info depth 3 score cp 200 nodes 1568 time 1 pv 7g7f
+info string search_nodes depth=3 nodes=1568 qnodes=1200 total_nodes=2768
 bestmove 7g7f
 ```
 
 現在のPVはrootのbestmoveのみ。full PV復元は未実装。
+`nodes` は従来どおり通常探索ノード数を表す。静止探索を含む作業量を見る場合は、
+追加の `info string search_nodes` に出る `qnodes` と `total_nodes` を使う。
 
 ## 探索
 
-`cpp/search.cpp` の `Searcher` が担当する。
+`cpp/search/search.cpp` の `Searcher` が担当する。
 
 現在の探索:
 
@@ -111,10 +120,9 @@ bestmove 7g7f
 - 固定サイズの置換表
 - TT best move ordering
 - previous iteration best ordering
-- capture / promotion ordering
-- killer move
 - history heuristic
-- leaf評価は手番側から見た `material_score()`
+- quiescence search entry point
+- quiescence search の仮実装は手番側から見た `material_score()`
 - 合法手なし局面は詰み負けとして `-MATE_SCORE` を返す
 - rootの1手詰みはdepth 1でも `MATE_SCORE` として扱う
 - `movetime` 指定時は一定ノードごとに時間確認
@@ -135,7 +143,8 @@ bestmove 7g7f
 
 未実装:
 
-- quiescence search
+- quiescence search 本体
+- quiescence search 内の capture / promotion ordering
 - mate distance pruning
 - full PV復元
 - repetition判定
@@ -143,7 +152,7 @@ bestmove 7g7f
 
 ## 局面表現
 
-`cpp/position.hpp` と `cpp/position*.cpp` が担当する。
+`cpp/position/position.hpp` と `cpp/position/position*.cpp` が担当する。
 
 現在の表現:
 
@@ -222,9 +231,12 @@ make
 
 ```text
 g++ -std=c++17 -O3 -Wall -Wextra -pedantic -o cpp_search \
-    main.cpp position.cpp position_io.cpp position_movegen.cpp position_attack.cpp \
-    position_rules.cpp move_ordering.cpp search.cpp search_tt.cpp search_ordering.cpp \
-    profile.cpp profile_output.cpp
+    -Iposition -Isearch -Iprofile \
+    main.cpp position/position.cpp position/position_io.cpp position/position_movegen.cpp \
+    position/position_attack.cpp position/position_rules.cpp \
+    search/move_ordering.cpp search/search.cpp search/search_quiescence.cpp \
+    search/search_stability.cpp search/search_tt.cpp search/search_ordering.cpp \
+    profile/profile.cpp profile/profile_output.cpp
 ```
 
 プロファイル用ビルド例:

@@ -16,9 +16,12 @@
 ```text
 g++ -std=c++17 -O2 -Wall -Wextra -pedantic -DRUTO_SEARCH_PROFILE \
   -o /tmp/ruto_cpp_search_profile \
-  main.cpp position.cpp position_io.cpp position_movegen.cpp position_attack.cpp \
-  position_rules.cpp move_ordering.cpp search.cpp search_tt.cpp search_ordering.cpp \
-  profile.cpp profile_output.cpp
+  -Iposition -Isearch -Iprofile \
+  main.cpp position/position.cpp position/position_io.cpp position/position_movegen.cpp \
+  position/position_attack.cpp position/position_rules.cpp \
+  search/move_ordering.cpp search/search.cpp search/search_quiescence.cpp \
+  search/search_stability.cpp search/search_tt.cpp search/search_ordering.cpp \
+  profile/profile.cpp profile/profile_output.cpp
 ```
 
 プロファイル実行例:
@@ -137,3 +140,64 @@ after:  nodes=1,035,126 movepicker_build_calls=163,536 movegen_pseudo_calls=163,
 
 この変更は完全な staged generation ではない。
 TT手でcutできないノードでは、従来どおり `MovePicker` が全疑似合法手を生成する。
+
+## 静止探索導入後のコスト
+
+2026-07-08 に、静止探索の専用カウンタを `RUTO_SEARCH_PROFILE` へ追加した。
+2026-07-09 に、通常の `info` 出力にも `qnodes` と `total_nodes` を追加した。
+`nodes` は従来どおり通常探索ノード数、`qnodes` は静止探索の再帰呼び出し数、
+`total_nodes = nodes + qnodes` は静止探索を含む総訪問局面数として扱う。
+
+プロファイルビルド:
+
+```text
+g++ -std=c++17 -O2 -Wall -Wextra -pedantic -DRUTO_SEARCH_PROFILE \
+  -o /tmp/ruto_cpp_search_profile \
+  -Icpp/position -Icpp/search -Icpp/profile \
+  cpp/main.cpp cpp/position/position.cpp cpp/position/position_io.cpp \
+  cpp/position/position_movegen.cpp cpp/position/position_attack.cpp \
+  cpp/position/position_rules.cpp cpp/search/move_ordering.cpp \
+  cpp/search/search.cpp cpp/search/search_quiescence.cpp \
+  cpp/search/search_stability.cpp cpp/search/search_tt.cpp \
+  cpp/search/search_ordering.cpp cpp/profile/profile.cpp \
+  cpp/profile/profile_output.cpp
+```
+
+標準5ケースの静止探索プロファイル:
+
+```text
+python3 tools/profile_cpp_quiescence.py --depth 6 --command /tmp/ruto_cpp_search_profile
+```
+
+2026-07-09 時点の depth 6 profile build:
+
+```text
+case,nodes,qnodes,total_nodes,elapsed_ms,q_root_ms,q_calls_per_node,q_calls_per_total_node,q_calls_per_root,tactical_generated,tactical_searched,tactical_waste_rate,quiet_generated,quiet_accepted,quiet_reject_rate,stand_pat_cutoff_rate
+startpos,94381,79358,173739,47,14.615,0.841,0.457,1.096,8665,6921,0.201,0,0,0.000,0.763
+bishop_capture_after_pawn_pushes,107469,126330,233799,87,35.766,1.175,0.540,1.758,79425,54477,0.314,0,0,0.000,0.372
+post_bishop_exchange_bad_66pawn,5235680,5040374,10276054,2038,752.289,0.963,0.490,1.036,273992,175853,0.358,0,0,0.000,0.895
+rook_captures_loose_pawn,14358,9327,23685,6,1.358,0.650,0.394,1.166,1636,1326,0.189,0,0,0.000,0.577
+after_common_opening_moves,178471,147098,325569,106,28.772,0.824,0.452,1.173,31312,21722,0.306,0,0,0.000,0.650
+aggregate,5630359,5402487,11032846,2284,832.800
+```
+
+読み方:
+
+- `q_root_ms` は通常探索の葉から呼ばれた静止探索サブツリー全体の時間。profile build では標準5ケース合計で 833ms。
+- `q_calls_per_node` は通常探索ノード1個あたりの静止探索呼び出し数。depth 6 では 0.65-1.18 程度。
+- `q_calls_per_total_node` は静止探索を含む総訪問局面数に対する静止探索比率。depth 6 では約0.39-0.54。
+- `q_calls_per_root` は通常探索の葉1個あたり静止探索が何局面へ広がったか。depth 6 では 1.04-1.76 程度で、stand pat cutoff により深い静止探索はかなり止まっている。
+- `tactical_waste_rate` は tactical 候補生成数のうち実際に探索されなかった割合。標準5ケースでは 31-59%。主に疑似合法だが非合法、または先行手の beta cutoff 後に残った候補。
+- `quiet_generated` は今回の標準5ケース depth 6 では 0。stability quiet extension は条件がかなり狭く、このセットではコスト要因になっていない。
+
+静止探索 ON/OFF の通常 O3 depth 6 比較:
+
+```text
+ON:  aggregate 5,630,359 nodes / 5,402,487 qnodes / 11,032,846 total_nodes / 3.29 Mnps / 6.46 total_Mnps
+OFF: aggregate 6,869,212 nodes / 0 qnodes / 6,869,212 total_nodes / 6.86 Mnps / 6.86 total_Mnps
+```
+
+静止探索により通常探索ノードは約18%減るが、静止探索局面を含めると総訪問局面数は約61%増える。
+通常ノード基準の Mnps は静止探索の裏側コストを過大に悪く見せるため、
+静止探索 ON/OFF や静止探索内部の改善比較では `total_Mnps` も併用する。
+現状の主な無駄は tactical 候補を一括生成してから legality / cutoff で捨てる部分で、次の候補は静止探索側の staged generation と capture ordering。

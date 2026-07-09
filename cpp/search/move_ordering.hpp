@@ -22,24 +22,18 @@ struct OrderingStats {
     long long quiet_moves = 0;
     long long preferred_checks = 0;
     long long preferred_hits = 0;
-    long long killer_checks = 0;
-    long long killer_hits = 0;
     long long non_drop_moves = 0;
-    long long capture_hits = 0;
-    long long promotion_hits = 0;
     long long history_lookups = 0;
     long long history_hits = 0;
     long long selection_comparisons = 0;
     long long ordered_next = 0;
     long long quiet_next = 0;
     long long quiet_skip_ordered = 0;
-    long long killer_stores = 0;
     long long history_updates = 0;
 };
 
 void reset_ordering_stats();
 const OrderingStats& ordering_stats();
-void count_killer_store();
 void count_history_update();
 
 struct MoveOrderDebugEntry {
@@ -59,7 +53,6 @@ struct ScoredMove {
 enum class MovePickerStage {
     DirectPreferred,
     Tactical,
-    DirectKiller,
     QuietScored,
     QuietUnscored,
     Done,
@@ -69,10 +62,9 @@ enum class MovePickerStage {
 class MovePicker {
 public:
     MovePicker(const Position& position, const MoveList& moves,
-               const Move* preferred_move, const Move* killer1, const Move* killer2,
+               const Move* preferred_move,
                const HistoryTable* history, const Move* excluded_move = nullptr);
     MovePicker(Position& position, const Move* preferred_move,
-               const Move* killer1, const Move* killer2,
                const HistoryTable* history,
                bool enforce_pawn_drop_mate = true,
                const Move* excluded_move = nullptr);
@@ -82,34 +74,27 @@ public:
 #ifdef RUTO_ORDERING_STATS
     static std::vector<MoveOrderDebugEntry> debug_current_order(
         Position position,
-        const Move* preferred_move,
-        const Move* killer1,
-        const Move* killer2
+        const Move* preferred_move
     );
     static std::vector<MoveOrderDebugEntry> debug_staged_candidate_order(
         Position position,
-        const Move* preferred_move,
-        const Move* killer1,
-        const Move* killer2
+        const Move* preferred_move
     );
 #endif
 
 private:
-    // tacticalを先に返し、cutしなかった時だけquietのkiller/history採点へ進む。
+    // 通常探索では局面ヒントとhistoryだけを採点し、tactical評価は静止探索側へ寄せる。
     const MoveList* moves_ = nullptr;
     MoveList generated_moves_;
     Position* legal_position_ = nullptr;
     Position::KingSafety legal_safety_{};
     const Position* scoring_position_ = nullptr;
     const Move* quiet_preferred_move_ = nullptr;
-    const Move* quiet_killer1_ = nullptr;
-    const Move* quiet_killer2_ = nullptr;
     const Move* excluded_move_ = nullptr;
     const HistoryTable* quiet_history_ = nullptr;
     std::array<ScoredMove, MaxMoves> tactical_moves_;
     std::array<ScoredMove, MaxMoves> quiet_ordered_moves_;
     std::array<bool, MaxMoves> is_ordered_;
-    std::array<bool, 2> direct_killer_used_{};
     int tactical_current_ = 0;
     int tactical_count_ = 0;
     int quiet_ordered_current_ = 0;
@@ -124,30 +109,25 @@ private:
     bool full_generation_initialized_ = false;
 
     void initialize(const Position& position, const MoveList& moves,
-                    const Move* preferred_move, const Move* killer1,
-                    const Move* killer2, const HistoryTable* history,
+                    const Move* preferred_move, const HistoryTable* history,
                     const Move* excluded_move);
     bool next_scored(Move& move, std::array<ScoredMove, MaxMoves>& scored_moves,
                      int& current, int count);
     void initialize_quiet_scored();
     void initialize_full_generation();
     bool next_direct_preferred(Move& move);
-    bool next_direct_killer(Move& move);
-    bool is_direct_killer_candidate(const Move& move) const;
+    bool is_direct_preferred_candidate(const Move& move) const;
     bool current_moves_include(const Move& move) const;
     bool is_tactical(const Position& position, const Move& move,
                      const Move* preferred_move) const;
     bool is_legal(const Move& move);
     int score_move(const Position& position, const Move& move,
-                   const Move* preferred_move, const Move* killer1,
-                   const Move* killer2,
+                   const Move* preferred_move,
                    const HistoryTable* history) const;
 #ifdef RUTO_ORDERING_STATS
     static bool debug_is_quiet(const Position& position, const Move& move);
     static std::string debug_stage_for_move(const Position& position, const Move& move,
-                                            const Move* preferred_move,
-                                            const Move* killer1,
-                                            const Move* killer2);
+                                            const Move* preferred_move);
 #endif
 };
 

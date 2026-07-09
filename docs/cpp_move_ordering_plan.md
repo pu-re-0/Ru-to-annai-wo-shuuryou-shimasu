@@ -1,7 +1,7 @@
 # C++ Move Ordering Plan
 
 目的は探索結果を変えずに、同じ depth へ早く到達すること。
-評価関数改善や静止探索は別課題として扱う。
+静止探索導入に備えて、通常探索側の ordering は静止探索で代替しにくいものに絞る。
 
 長い測定履歴は `docs/detail/cpp_move_ordering_tuning_log.md` を読む。
 
@@ -13,41 +13,43 @@
 TT best move がある場合は、`MovePicker` 構築前にその1手だけを先に探索する。
 そこで beta cutoff できれば、全疑似合法手生成と採点を避ける。
 
-TT手でcutできなかった場合、現状の `MovePicker` は全疑似合法手を生成して採点する。
+TT手でcutできなかった場合、現状の `MovePicker` は全疑似合法手を生成する。
 合法性判定は `next()` まで遅延するため、cutoff した場合は残り手の合法性判定を避ける。
+通常探索では previous / TT / history だけを採点し、捕獲・成りの tactical ordering は静止探索側へ寄せる。
 
 ## 実装済み ordering
 
 - previous iteration best
 - TT best move
-- 捕獲 MVV-LVA
-- 成り
-- killer move
 - history heuristic
 
 未実装:
 
+- 静止探索
+- 静止探索内の捕獲 MVV-LVA
+- 静止探索内の成り扱い
 - 王手 ordering
 
 ## スコア帯
 
 ```text
 TT move / previous iteration best     +1,000,000
-捕獲 MVV-LVA                           +500,000 + captured_value * 16 - attacker_value
-成り                                   +80,000 + promoted_gain
-killer move                            +60,000
 history heuristic                      +0..50,000
 通常手                                 0
 ```
 
+捕獲 MVV-LVA / 成り ordering は通常探索から外した。
+静止探索で tactical move を読む時に、静止探索専用の ordering として再導入する。
 王手 ordering は未実装。手を一度指して確認すると重いため、ベンチを見てから入れる。
 
-## killer / history
+## history
 
 quiet move で beta cutoff した手だけを対象にする。
 drop は捕獲でも成りでもないため quiet move として扱う。
 
-浅い局面では費用対効果が落ちるため、`negamax()` の `depth <= 1` では killer/history ordering を無効化する。
+浅い局面では費用対効果が落ちるため、`negamax()` の `depth <= 1` では history ordering を無効化する。
+
+以前の killer move は history と役割が重複し、静止探索でも代替しにくい独自価値が小さいため削除した。
 
 ## 測定方針
 
@@ -71,7 +73,7 @@ drop は捕獲でも成りでもないため quiet move として扱う。
 
 ```text
 debug ordercompare limit 40
-debug ordercompare limit 40 preferred 9f9e killer1 2g2f
+debug ordercompare limit 40 preferred 9f9e
 ```
 
 見る項目:

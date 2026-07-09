@@ -10,16 +10,18 @@ C++ 側は SFEN/USI move 読み込み、合法手生成、material 評価、反�
 
 - 反復深化
 - negamax + alpha-beta
+- quiescence search entry point (temporary material-only stub)
 - material 評価
 - lazy legal `MovePicker`
-- previous iteration best / TT best / capture / promotion / killer / history ordering
+- previous iteration best / TT best / history ordering
 - 固定サイズの置換表
 - 増分 Zobrist hash
 - `movetime` による時間停止
 
 ## 未実装
 
-- quiescence search
+- quiescence search 本体
+- quiescence search 内の capture / promotion ordering
 - mate distance pruning
 - full PV 復元
 - repetition 判定

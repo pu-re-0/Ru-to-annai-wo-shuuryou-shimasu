@@ -12,8 +12,7 @@
 - `docs/cpp_search_plan.md`: 現在の探索仕様、未実装、次の候補
 - `docs/cpp_search_reference.md`: ファイル構成、プロトコル、探索・局面表現の詳細
 - `docs/cpp_move_ordering_plan.md`: move ordering の現在仕様
-- `docs/cpp_move_ordering_tuning_log.md`: 長い測定ログ。性能調査時だけ読む
-
+- `docs/cpp_move_ordering_tuning_log.md`: 長い測定ログ。とても長いので基本は書き込みだけ。読むときは後ろの方から必要な分だけ読む。
 ## 注意
 
 - 標準テスト環境は WSL の `.venv-wsl/`。

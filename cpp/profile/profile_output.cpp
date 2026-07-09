@@ -23,6 +23,12 @@ void print_info(const SearchResult& result) {
               << " nodes " << result.nodes
               << " time " << result.elapsed_ms
               << " pv " << result.bestmove << std::endl;
+    std::cout << "info string search_nodes"
+              << " depth=" << result.depth
+              << " nodes=" << result.nodes
+              << " qnodes=" << result.qnodes
+              << " total_nodes=" << result.total_nodes
+              << std::endl;
 }
 #endif
 
@@ -155,36 +161,27 @@ void print_ordering_profile(const Position& position, int depth) {
               << " ordered_ratio=" << stats.ordered_moves / score_base
               << " preferred_checks=" << stats.preferred_checks
               << " preferred_hits=" << stats.preferred_hits
-              << " killer_checks=" << stats.killer_checks
-              << " killer_hits=" << stats.killer_hits
               << " history_lookups=" << stats.history_lookups
               << " history_hits=" << stats.history_hits
               << " selection_comparisons=" << stats.selection_comparisons
               << " selection_comparisons_per_node=" << stats.selection_comparisons / node_base
-              << " capture_hits=" << stats.capture_hits
-              << " promotion_hits=" << stats.promotion_hits
-              << " killer_stores=" << stats.killer_stores
               << " history_updates=" << stats.history_updates
               << std::endl;
 }
 
 void print_order_compare(const Position& position, const std::vector<std::string>& tokens) {
     Move preferred_storage;
-    Move killer1_storage;
-    Move killer2_storage;
     bool invalid = false;
     const Move* preferred = optional_move_arg(position, tokens, "preferred", preferred_storage, invalid);
-    const Move* killer1 = optional_move_arg(position, tokens, "killer1", killer1_storage, invalid);
-    const Move* killer2 = optional_move_arg(position, tokens, "killer2", killer2_storage, invalid);
     if (invalid) {
         return;
     }
 
     const int limit = parse_limit(tokens, 80);
     const std::vector<MoveOrderDebugEntry> current =
-        MovePicker::debug_current_order(position, preferred, killer1, killer2);
+        MovePicker::debug_current_order(position, preferred);
     const std::vector<MoveOrderDebugEntry> staged =
-        MovePicker::debug_staged_candidate_order(position, preferred, killer1, killer2);
+        MovePicker::debug_staged_candidate_order(position, preferred);
 
     const auto current_counts = count_moves(position, current);
     const auto staged_counts = count_moves(position, staged);
@@ -299,8 +296,11 @@ void print_search_profile(const Position& position, int depth) {
     std::cout << "bestmove " << result.bestmove << std::endl;
 
     const SearchProfile& profile = search_profile();
+    const int total_nodes = result.total_nodes > 0 ? result.total_nodes : result.nodes;
     std::cout << "info string search_profile_summary"
               << " nodes=" << result.nodes
+              << " qnodes=" << result.qnodes
+              << " total_nodes=" << total_nodes
               << " depth=" << result.depth
               << " elapsed_ms=" << result.elapsed_ms
               << " make_failed=" << profile.make_failed
@@ -347,6 +347,78 @@ void print_search_profile(const Position& position, int depth) {
                        profile.make_ns, result.nodes);
     print_profile_item("search_unmake_move", profile.unmake_calls,
                        profile.unmake_ns, result.nodes);
+    const double normal_nodes = result.nodes > 0 ? static_cast<double>(result.nodes) : 1.0;
+    const double all_nodes = total_nodes > 0 ? static_cast<double>(total_nodes) : 1.0;
+    const double q_roots = profile.quiescence_root_calls > 0
+        ? static_cast<double>(profile.quiescence_root_calls)
+        : 1.0;
+    const long long q_tactical_wasted =
+        profile.quiescence_tactical_generated - profile.quiescence_tactical_searched;
+    const long long q_quiet_rejected =
+        profile.quiescence_quiet_generated - profile.quiescence_quiet_accepted;
+    std::cout << "info string quiescence_profile_summary"
+              << " q_root_calls=" << profile.quiescence_root_calls
+              << " q_root_ms=" << (static_cast<double>(profile.quiescence_root_ns) / 1'000'000.0)
+              << " q_root_calls_per_node="
+              << (static_cast<double>(profile.quiescence_root_calls) / normal_nodes)
+              << " q_calls=" << profile.quiescence_calls
+              << " q_calls_per_node="
+              << (static_cast<double>(profile.quiescence_calls) / normal_nodes)
+              << " q_calls_per_total_node="
+              << (static_cast<double>(profile.quiescence_calls) / all_nodes)
+              << " q_calls_per_root="
+              << (static_cast<double>(profile.quiescence_calls) / q_roots)
+              << " q_in_check_calls=" << profile.quiescence_in_check_calls
+              << " q_stand_pat_cutoffs=" << profile.quiescence_stand_pat_cutoffs
+              << " q_stand_pat_cutoff_ms="
+              << (static_cast<double>(profile.quiescence_stand_pat_cutoff_ns) /
+                  1'000'000.0)
+              << " q_stand_pat_setup_ms="
+              << (static_cast<double>(profile.quiescence_stand_pat_setup_ns) /
+                  1'000'000.0)
+              << " q_stand_pat_in_check_ms="
+              << (static_cast<double>(profile.quiescence_stand_pat_in_check_ns) /
+                  1'000'000.0)
+              << " q_stand_pat_static_score_ms="
+              << (static_cast<double>(profile.quiescence_stand_pat_static_score_ns) /
+                  1'000'000.0)
+              << " q_stand_pat_cutoff_ns_per_call="
+              << (profile.quiescence_stand_pat_cutoffs > 0
+                  ? static_cast<double>(profile.quiescence_stand_pat_cutoff_ns) /
+                        profile.quiescence_stand_pat_cutoffs
+                  : 0.0)
+              << " q_stand_pat_cutoff_rate="
+              << (profile.quiescence_calls > 0
+                  ? static_cast<double>(profile.quiescence_stand_pat_cutoffs) /
+                        profile.quiescence_calls
+                  : 0.0)
+              << " q_max_ply_returns=" << profile.quiescence_max_ply_returns
+              << " q_checkmates=" << profile.quiescence_checkmates
+              << std::endl;
+    std::cout << "info string quiescence_move_summary"
+              << " tactical_generated=" << profile.quiescence_tactical_generated
+              << " tactical_legal=" << profile.quiescence_tactical_legal
+              << " tactical_searched=" << profile.quiescence_tactical_searched
+              << " tactical_wasted=" << q_tactical_wasted
+              << " tactical_waste_rate="
+              << (profile.quiescence_tactical_generated > 0
+                  ? static_cast<double>(q_tactical_wasted) /
+                        profile.quiescence_tactical_generated
+                  : 0.0)
+              << " tactical_beta_cutoffs=" << profile.quiescence_tactical_beta_cutoffs
+              << " tactical_no_moves=" << profile.quiescence_tactical_no_moves
+              << " quiet_generated=" << profile.quiescence_quiet_generated
+              << " quiet_legal=" << profile.quiescence_quiet_legal
+              << " quiet_accepted=" << profile.quiescence_quiet_accepted
+              << " quiet_searched=" << profile.quiescence_quiet_searched
+              << " quiet_rejected=" << q_quiet_rejected
+              << " quiet_reject_rate="
+              << (profile.quiescence_quiet_generated > 0
+                  ? static_cast<double>(q_quiet_rejected) /
+                        profile.quiescence_quiet_generated
+                  : 0.0)
+              << " quiet_beta_cutoffs=" << profile.quiescence_quiet_beta_cutoffs
+              << std::endl;
 
     const MovegenProfile& movegen = movegen_profile();
     std::cout << "info string movegen_profile_summary"

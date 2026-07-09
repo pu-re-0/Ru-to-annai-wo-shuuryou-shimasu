@@ -111,7 +111,7 @@ MoveList Position::generate_tactical_pseudo_legal_moves() const {
 #endif
     MoveList moves;
 
-    // MovePickerの先頭段階用。捕獲と成りだけを旧生成順で集め、quiet/dropは後段へ遅らせる。
+    // 静止探索用。捕獲と成りだけを旧生成順で集め、quiet/dropは通常探索側に任せる。
     for (int square = 0; square < 81; ++square) {
         const Piece piece = board_[square];
         if (piece.type() == Empty || piece.color() != side_to_move_) {

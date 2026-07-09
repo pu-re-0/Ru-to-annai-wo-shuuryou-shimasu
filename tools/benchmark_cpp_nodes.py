@@ -18,6 +18,10 @@ INFO_RE = re.compile(
     r"^info depth (?P<depth>\d+) score cp (?P<score>-?\d+) "
     r"nodes (?P<nodes>\d+) time (?P<time>\d+) pv (?P<pv>.*)$"
 )
+SEARCH_NODES_RE = re.compile(
+    r"^info string search_nodes depth=(?P<depth>\d+) nodes=(?P<nodes>\d+) "
+    r"qnodes=(?P<qnodes>\d+) total_nodes=(?P<total_nodes>\d+)$"
+)
 BESTMOVE_RE = re.compile(r"^bestmove (?P<bestmove>\S+)$")
 
 
@@ -40,6 +44,8 @@ class BenchmarkSample:
     depth: int
     score: int
     nodes: int
+    qnodes: int
+    total_nodes: int
     reported_ms: int
     wall_ns: int
     bestmove: str
@@ -61,6 +67,18 @@ class BenchmarkSample:
     @property
     def million_nodes_per_sec(self) -> float:
         return self.nodes_per_sec / 1_000_000
+
+    @property
+    def total_nodes_per_ns(self) -> float:
+        return self.total_nodes / max(1, self.wall_ns)
+
+    @property
+    def total_nodes_per_sec(self) -> float:
+        return self.total_nodes_per_ns * 1_000_000_000
+
+    @property
+    def total_million_nodes_per_sec(self) -> float:
+        return self.total_nodes_per_sec / 1_000_000
 
     @property
     def depth_nodes_text(self) -> str:
@@ -146,6 +164,7 @@ class CppSearchProcess:
         started = time.perf_counter_ns()
         info: dict[str, int | str] | None = None
         info_lines: list[dict[str, int | str]] = []
+        node_details: dict[int, dict[str, int]] = {}
         bestmove = "resign"
 
         while True:
@@ -169,6 +188,16 @@ class CppSearchProcess:
                 info_lines.append(info)
                 continue
 
+            search_nodes_match = SEARCH_NODES_RE.match(line)
+            if search_nodes_match is not None:
+                detail = {
+                    "nodes": int(search_nodes_match.group("nodes")),
+                    "qnodes": int(search_nodes_match.group("qnodes")),
+                    "total_nodes": int(search_nodes_match.group("total_nodes")),
+                }
+                node_details[int(search_nodes_match.group("depth"))] = detail
+                continue
+
             bestmove_match = BESTMOVE_RE.match(line)
             if bestmove_match is not None:
                 bestmove = bestmove_match.group("bestmove")
@@ -189,11 +218,18 @@ class CppSearchProcess:
             ))
             previous_nodes = cumulative_nodes
 
+        final_depth = int(info["depth"])
+        final_detail = node_details.get(final_depth, {})
+        qnodes = int(final_detail.get("qnodes", 0))
+        total_nodes = int(final_detail.get("total_nodes", int(info["nodes"]) + qnodes))
+
         return BenchmarkSample(
             case_name=case.name,
-            depth=int(info["depth"]),
+            depth=final_depth,
             score=int(info["score"]),
             nodes=int(info["nodes"]),
+            qnodes=qnodes,
+            total_nodes=total_nodes,
             reported_ms=int(info["reported_ms"]),
             wall_ns=wall_ns,
             bestmove=bestmove,
@@ -215,30 +251,50 @@ def selected_cases(names: list[str]) -> list[PositionCase]:
 
 
 def median_sample(samples: list[BenchmarkSample]) -> BenchmarkSample:
-    return sorted(samples, key=lambda sample: sample.nodes_per_ns)[len(samples) // 2]
+    return sorted(samples, key=lambda sample: sample.total_nodes_per_ns)[len(samples) // 2]
 
 
 def write_csv(rows: list[BenchmarkSample], stream: TextIO) -> None:
     writer = csv.writer(stream)
-    writer.writerow(["case", "depth", "nodes", "Mnps", "depth_nodes"])
+    writer.writerow([
+        "case",
+        "depth",
+        "nodes",
+        "qnodes",
+        "total_nodes",
+        "Mnps",
+        "total_Mnps",
+        "depth_nodes",
+    ])
     total_nodes = 0
+    total_qnodes = 0
+    total_all_nodes = 0
     total_ns = 0
     for row in rows:
         total_nodes += row.nodes
+        total_qnodes += row.qnodes
+        total_all_nodes += row.total_nodes
         total_ns += row.wall_ns
         writer.writerow([
             row.case_name,
             row.depth,
             row.nodes,
+            row.qnodes,
+            row.total_nodes,
             f"{row.million_nodes_per_sec:.2f}",
+            f"{row.total_million_nodes_per_sec:.2f}",
             row.depth_nodes_text,
         ])
     aggregate_nodes_per_sec = total_nodes / max(1, total_ns) * 1_000_000_000
+    aggregate_total_nodes_per_sec = total_all_nodes / max(1, total_ns) * 1_000_000_000
     writer.writerow([
         "aggregate",
         "",
         total_nodes,
+        total_qnodes,
+        total_all_nodes,
         f"{aggregate_nodes_per_sec / 1_000_000:.2f}",
+        f"{aggregate_total_nodes_per_sec / 1_000_000:.2f}",
         "",
     ])
 
@@ -277,8 +333,11 @@ def write_history_csv(
     git_state = git_dirty_state()
 
     total_nodes = sum(row.nodes for row in rows)
+    total_qnodes = sum(row.qnodes for row in rows)
+    total_all_nodes = sum(row.total_nodes for row in rows)
     total_ns = sum(row.wall_ns for row in rows)
     aggregate_nodes_per_sec = total_nodes / max(1, total_ns) * 1_000_000_000
+    aggregate_total_nodes_per_sec = total_all_nodes / max(1, total_ns) * 1_000_000_000
 
     with path.open("a", newline="", encoding="utf-8") as stream:
         writer = csv.writer(stream)
@@ -294,7 +353,10 @@ def write_history_csv(
                 "case",
                 "depth",
                 "nodes",
+                "qnodes",
+                "total_nodes",
                 "Mnps",
+                "total_Mnps",
                 "depth_nodes",
             ])
 
@@ -310,7 +372,10 @@ def write_history_csv(
                 row.case_name,
                 row.depth,
                 row.nodes,
+                row.qnodes,
+                row.total_nodes,
                 f"{row.million_nodes_per_sec:.2f}",
+                f"{row.total_million_nodes_per_sec:.2f}",
                 row.depth_nodes_text,
             ])
 
@@ -325,27 +390,38 @@ def write_history_csv(
             "aggregate",
             "",
             total_nodes,
+            total_qnodes,
+            total_all_nodes,
             f"{aggregate_nodes_per_sec / 1_000_000:.2f}",
+            f"{aggregate_total_nodes_per_sec / 1_000_000:.2f}",
             "",
         ])
 
 
 def print_table(rows: list[BenchmarkSample], warmups: int, repeats: int) -> None:
     print(f"warmups={warmups} repeats={repeats}")
-    print("case,depth,nodes,Mnps,depth_nodes")
+    print("case,depth,nodes,qnodes,total_nodes,Mnps,total_Mnps,depth_nodes")
     total_nodes = 0
+    total_qnodes = 0
+    total_all_nodes = 0
     total_ns = 0
     for row in rows:
         total_nodes += row.nodes
+        total_qnodes += row.qnodes
+        total_all_nodes += row.total_nodes
         total_ns += row.wall_ns
         print(
-            f"{row.case_name},{row.depth},{row.nodes},"
-            f"{row.million_nodes_per_sec:.2f},{row.depth_nodes_text}"
+            f"{row.case_name},{row.depth},{row.nodes},{row.qnodes},{row.total_nodes},"
+            f"{row.million_nodes_per_sec:.2f},{row.total_million_nodes_per_sec:.2f},"
+            f"{row.depth_nodes_text}"
         )
 
     aggregate_nodes_per_sec = total_nodes / max(1, total_ns) * 1_000_000_000
+    aggregate_total_nodes_per_sec = total_all_nodes / max(1, total_ns) * 1_000_000_000
     print(
-        f"aggregate,,{total_nodes},{aggregate_nodes_per_sec / 1_000_000:.2f},"
+        f"aggregate,,{total_nodes},{total_qnodes},{total_all_nodes},"
+        f"{aggregate_nodes_per_sec / 1_000_000:.2f},"
+        f"{aggregate_total_nodes_per_sec / 1_000_000:.2f},"
     )
 
 

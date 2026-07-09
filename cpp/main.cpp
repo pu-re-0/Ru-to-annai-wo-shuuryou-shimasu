@@ -57,6 +57,12 @@ void print_info(const ruto::SearchResult& result) {
               << " nodes " << result.nodes
               << " time " << result.elapsed_ms
               << " pv " << result.bestmove << std::endl;
+    std::cout << "info string search_nodes"
+              << " depth=" << result.depth
+              << " nodes=" << result.nodes
+              << " qnodes=" << result.qnodes
+              << " total_nodes=" << result.total_nodes
+              << std::endl;
 }
 
 void print_search_result(const ruto::Position& position, int depth, int movetime_ms) {

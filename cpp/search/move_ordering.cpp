@@ -6,49 +6,12 @@ namespace ruto {
 namespace {
 
 constexpr int PREFERRED_MOVE_SCORE = 1'000'000;
-// スコアが高い手ほど先に探索する。良い手が先に来るほどalpha-betaが効く。
-constexpr int CAPTURE_SCORE = 500'000;
-constexpr int PROMOTION_SCORE = 80'000;
-constexpr int KILLER_SCORE = 60'000;
+// 通常探索側では静止探索で扱いにくい局面ヒントとquiet historyだけを採点する。
 constexpr int MAX_HISTORY_SCORE = 50'000;
 
 #ifdef RUTO_ORDERING_STATS
 OrderingStats stats;
 #endif
-
-int ordering_piece_value(PieceType type) {
-    // 捕獲手の並べ替えでは、価値の高い駒を取る手を優先する。
-    switch (type) {
-        case Pawn: return 100;
-        case Lance: return 300;
-        case Knight: return 300;
-        case Silver: return 500;
-        case Gold: return 600;
-        case Bishop: return 800;
-        case Rook: return 1000;
-        case King: return 0;
-        case PromPawn: return 600;
-        case PromLance: return 600;
-        case PromKnight: return 600;
-        case PromSilver: return 600;
-        case PromBishop: return 1100;
-        case PromRook: return 1300;
-        default: return 0;
-    }
-}
-
-PieceType ordering_promote(PieceType type) {
-    // 成りの価値上昇を手のスコアに足すため、成り後の駒種を求める。
-    switch (type) {
-        case Pawn: return PromPawn;
-        case Lance: return PromLance;
-        case Knight: return PromKnight;
-        case Silver: return PromSilver;
-        case Bishop: return PromBishop;
-        case Rook: return PromRook;
-        default: return type;
-    }
-}
 
 }  // namespace
 
@@ -59,10 +22,6 @@ void reset_ordering_stats() {
 
 const OrderingStats& ordering_stats() {
     return stats;
-}
-
-void count_killer_store() {
-    ++stats.killer_stores;
 }
 
 void count_history_update() {
@@ -97,46 +56,34 @@ int history_from_index(const Move& move) {
 }
 
 MovePicker::MovePicker(const Position& position, const MoveList& moves,
-                       const Move* preferred_move, const Move* killer1,
-                       const Move* killer2,
+                       const Move* preferred_move,
                        const HistoryTable* history,
                        const Move* excluded_move)
     : moves_(&moves) {
-    initialize(position, moves, preferred_move, killer1, killer2, history, excluded_move);
+    initialize(position, moves, preferred_move, history, excluded_move);
 }
 
 MovePicker::MovePicker(Position& position, const Move* preferred_move,
-                       const Move* killer1, const Move* killer2,
                        const HistoryTable* history,
                        bool enforce_pawn_drop_mate,
                        const Move* excluded_move)
     : moves_(&generated_moves_),
-#ifdef RUTO_ENABLE_SPLIT_MOVEGEN
-      generated_moves_(position.generate_tactical_pseudo_legal_moves()),
-#else
       generated_moves_(position.generate_pseudo_legal_moves()),
-#endif
       legal_position_(&position),
       legal_safety_(position.king_safety(position.side_to_move())),
       legal_filter_(true),
       enforce_pawn_drop_mate_(enforce_pawn_drop_mate) {
-#ifdef RUTO_ENABLE_SPLIT_MOVEGEN
-    lazy_full_generation_ = true;
-#endif
-    initialize(position, generated_moves_, preferred_move, killer1, killer2, history, excluded_move);
+    initialize(position, generated_moves_, preferred_move, history, excluded_move);
 }
 
 void MovePicker::initialize(const Position& position, const MoveList& moves,
-                            const Move* preferred_move, const Move* killer1,
-                            const Move* killer2, const HistoryTable* history,
+                            const Move* preferred_move, const HistoryTable* history,
                             const Move* excluded_move) {
 #ifdef RUTO_ORDERING_STATS
     ++stats.pickers;
 #endif
     scoring_position_ = &position;
     quiet_preferred_move_ = preferred_move;
-    quiet_killer1_ = killer1;
-    quiet_killer2_ = killer2;
     quiet_history_ = history;
     excluded_move_ = excluded_move;
     const int count = moves.size();
@@ -147,13 +94,12 @@ void MovePicker::initialize(const Position& position, const MoveList& moves,
             continue;
         }
 
-        // 捕獲・成り・preferredは最初の段階で採点する。quietはcutしなかった時だけ後で採点する。
+        // preferredだけは全手生成後の採点を待たずに先に試す。
         if (!is_tactical(position, moves.moves[i], preferred_move)) {
             continue;
         }
 
-        const int score = score_move(position, moves.moves[i], preferred_move,
-                                     killer1, killer2, history);
+        const int score = score_move(position, moves.moves[i], preferred_move, history);
         if (score > 0) {
             tactical_moves_[tactical_count_].index = i;
             tactical_moves_[tactical_count_].score = score;
@@ -177,13 +123,6 @@ bool MovePicker::next(Move& move) {
 
         if (stage_ == MovePickerStage::Tactical) {
             if (next_scored(move, tactical_moves_, tactical_current_, tactical_count_)) {
-                return true;
-            }
-            stage_ = MovePickerStage::DirectKiller;
-        }
-
-        if (stage_ == MovePickerStage::DirectKiller) {
-            if (next_direct_killer(move)) {
                 return true;
             }
             stage_ = MovePickerStage::QuietScored;
@@ -237,15 +176,14 @@ bool MovePicker::next_direct_preferred(Move& move) {
     if (current_moves_include(*quiet_preferred_move_)) {
         return false;
     }
-    if (!is_direct_killer_candidate(*quiet_preferred_move_)) {
+    if (!is_direct_preferred_candidate(*quiet_preferred_move_)) {
         return false;
     }
     if (!is_legal(*quiet_preferred_move_)) {
         return false;
     }
     const int score = score_move(*scoring_position_, *quiet_preferred_move_,
-                                 quiet_preferred_move_, quiet_killer1_,
-                                 quiet_killer2_, quiet_history_);
+                                 quiet_preferred_move_, quiet_history_);
     if (score <= 0) {
         return false;
     }
@@ -259,57 +197,7 @@ bool MovePicker::next_direct_preferred(Move& move) {
 #endif
 }
 
-bool MovePicker::next_direct_killer(Move& move) {
-#ifndef RUTO_ENABLE_SPLIT_MOVEGEN
-    (void)move;
-    return false;
-#else
-    const Move* killers[] = {quiet_killer1_, quiet_killer2_};
-    int best = -1;
-    int best_score = 0;
-    for (int i = 0; i < 2; ++i) {
-        const Move* killer = killers[i];
-        if (killer == nullptr) {
-            continue;
-        }
-        if (direct_killer_used_[i]) {
-            continue;
-        }
-        if (excluded_move_ != nullptr && same_move(*killer, *excluded_move_)) {
-            continue;
-        }
-        if (i == 1 && quiet_killer1_ != nullptr &&
-            same_move(*killer, *quiet_killer1_)) {
-            continue;
-        }
-        if (!is_direct_killer_candidate(*killer)) {
-            continue;
-        }
-        if (!is_legal(*killer)) {
-            continue;
-        }
-        const int score = score_move(*scoring_position_, *killer, quiet_preferred_move_,
-                                     quiet_killer1_, quiet_killer2_, quiet_history_);
-        if (score > best_score) {
-            best = i;
-            best_score = score;
-        }
-    }
-
-    if (best >= 0) {
-        direct_killer_used_[best] = true;
-        move = *killers[best];
-#ifdef RUTO_ORDERING_STATS
-        ++stats.ordered_moves;
-        ++stats.ordered_next;
-#endif
-        return true;
-    }
-    return false;
-#endif
-}
-
-bool MovePicker::is_direct_killer_candidate(const Move& move) const {
+bool MovePicker::is_direct_preferred_candidate(const Move& move) const {
 #ifndef RUTO_ENABLE_SPLIT_MOVEGEN
     (void)move;
     return false;
@@ -385,8 +273,7 @@ void MovePicker::initialize_quiet_scored() {
     quiet_scored_initialized_ = true;
     initialize_full_generation();
 
-    if (quiet_preferred_move_ == nullptr && quiet_killer1_ == nullptr &&
-        quiet_killer2_ == nullptr && quiet_history_ == nullptr) {
+    if (quiet_preferred_move_ == nullptr && quiet_history_ == nullptr) {
 #ifdef RUTO_ORDERING_STATS
         for (int i = 0; i < moves_->size(); ++i) {
             if (!is_ordered_[i]) {
@@ -403,8 +290,7 @@ void MovePicker::initialize_quiet_scored() {
             continue;
         }
         const int score = score_move(*scoring_position_, moves_->moves[i],
-                                     quiet_preferred_move_, quiet_killer1_,
-                                     quiet_killer2_, quiet_history_);
+                                     quiet_preferred_move_, quiet_history_);
         if (score > 0) {
             quiet_ordered_moves_[quiet_ordered_count_].index = i;
             quiet_ordered_moves_[quiet_ordered_count_].score = score;
@@ -439,14 +325,6 @@ void MovePicker::initialize_full_generation() {
             same_move(move, *quiet_preferred_move_)) {
             is_ordered_[i] = true;
         }
-        if (!is_ordered_[i] && direct_killer_used_[0] && quiet_killer1_ != nullptr &&
-            same_move(move, *quiet_killer1_)) {
-            is_ordered_[i] = true;
-        }
-        if (!is_ordered_[i] && direct_killer_used_[1] && quiet_killer2_ != nullptr &&
-            same_move(move, *quiet_killer2_)) {
-            is_ordered_[i] = true;
-        }
     }
     quiet_scan_ = 0;
 #endif
@@ -463,36 +341,29 @@ bool MovePicker::current_moves_include(const Move& move) const {
 
 bool MovePicker::is_tactical(const Position& position, const Move& move,
                              const Move* preferred_move) const {
+    (void)position;
     if (preferred_move != nullptr && same_move(move, *preferred_move)) {
         return true;
     }
-    if (move.promote) {
-        return true;
-    }
-    if (move.is_drop()) {
-        return false;
-    }
-    return position.board_[move.to].type() != Empty;
+    return false;
 }
 
 #ifdef RUTO_ORDERING_STATS
 std::vector<MoveOrderDebugEntry> MovePicker::debug_current_order(
     Position position,
-    const Move* preferred_move,
-    const Move* killer1,
-    const Move* killer2
+    const Move* preferred_move
 ) {
     HistoryTable history{};
     MovePicker scorer(position, position.generate_pseudo_legal_moves(),
-                      preferred_move, killer1, killer2, &history);
-    MovePicker picker(position, preferred_move, killer1, killer2, &history);
+                      preferred_move, &history);
+    MovePicker picker(position, preferred_move, &history);
     std::vector<MoveOrderDebugEntry> result;
     Move move;
     while (picker.next(move)) {
         MoveOrderDebugEntry entry;
         entry.move = move;
-        entry.stage = debug_stage_for_move(position, move, preferred_move, killer1, killer2);
-        entry.score = scorer.score_move(position, move, preferred_move, killer1, killer2, &history);
+        entry.stage = debug_stage_for_move(position, move, preferred_move);
+        entry.score = scorer.score_move(position, move, preferred_move, &history);
         entry.move_count = static_cast<int>(result.size()) + 1;
         entry.quiet = debug_is_quiet(position, move);
         result.push_back(entry);
@@ -502,13 +373,11 @@ std::vector<MoveOrderDebugEntry> MovePicker::debug_current_order(
 
 std::vector<MoveOrderDebugEntry> MovePicker::debug_staged_candidate_order(
     Position position,
-    const Move* preferred_move,
-    const Move* killer1,
-    const Move* killer2
+    const Move* preferred_move
 ) {
     HistoryTable history{};
     MovePicker scorer(position, position.generate_pseudo_legal_moves(),
-                      preferred_move, killer1, killer2, &history);
+                      preferred_move, &history);
     const MoveList pseudo_moves = position.generate_pseudo_legal_moves();
     const Position::KingSafety safety = position.king_safety(position.side_to_move());
 
@@ -534,8 +403,8 @@ std::vector<MoveOrderDebugEntry> MovePicker::debug_staged_candidate_order(
 
         Candidate candidate;
         candidate.move = move;
-        candidate.stage = debug_stage_for_move(position, move, preferred_move, killer1, killer2);
-        candidate.score = scorer.score_move(position, move, preferred_move, killer1, killer2, &history);
+        candidate.stage = debug_stage_for_move(position, move, preferred_move);
+        candidate.score = scorer.score_move(position, move, preferred_move, &history);
         candidate.quiet = debug_is_quiet(position, move);
         candidate.source_index = i;
 
@@ -598,18 +467,12 @@ bool MovePicker::debug_is_quiet(const Position& position, const Move& move) {
 }
 
 std::string MovePicker::debug_stage_for_move(const Position& position, const Move& move,
-                                             const Move* preferred_move,
-                                             const Move* killer1,
-                                             const Move* killer2) {
+                                             const Move* preferred_move) {
     if (preferred_move != nullptr && same_move(move, *preferred_move)) {
         return "preferred";
     }
     const bool quiet = debug_is_quiet(position, move);
     if (quiet) {
-        if ((killer1 != nullptr && same_move(move, *killer1)) ||
-            (killer2 != nullptr && same_move(move, *killer2))) {
-            return "killer";
-        }
         if (move.is_drop()) {
             return "drop";
         }
@@ -633,8 +496,7 @@ bool MovePicker::is_legal(const Move& move) {
 }
 
 int MovePicker::score_move(const Position& position, const Move& move,
-                           const Move* preferred_move, const Move* killer1,
-                           const Move* killer2,
+                           const Move* preferred_move,
                            const HistoryTable* history) const {
 #ifdef RUTO_ORDERING_STATS
     ++stats.score_calls;
@@ -657,105 +519,16 @@ int MovePicker::score_move(const Position& position, const Move& move,
 #endif
 
     bool quiet = !move.promote;
-    if (move.is_drop()) {
-#ifndef RUTO_DISABLE_KILLER_ORDERING
-        if (quiet) {
-            bool killer_hit = false;
-            if (killer1 != nullptr) {
-#ifdef RUTO_ORDERING_STATS
-                ++stats.killer_checks;
-#endif
-                killer_hit = same_move(move, *killer1);
-            }
-            if (!killer_hit && killer2 != nullptr) {
-#ifdef RUTO_ORDERING_STATS
-                ++stats.killer_checks;
-#endif
-                killer_hit = same_move(move, *killer2);
-            }
-            if (killer_hit) {
-                score += KILLER_SCORE;
-#ifdef RUTO_ORDERING_STATS
-                ++stats.killer_hits;
-#endif
-            }
-        }
-#endif
-
-#ifndef RUTO_DISABLE_HISTORY_ORDERING
-        if (quiet && history != nullptr) {
-            const int side = static_cast<int>(position.side_to_move());
-            const int from = history_from_index(move);
-            const int history_score = std::min((*history)[side][from][move.to], MAX_HISTORY_SCORE);
-            score += history_score;
-#ifdef RUTO_ORDERING_STATS
-            ++stats.history_lookups;
-            if (history_score > 0) {
-                ++stats.history_hits;
-            }
-#endif
-        }
-#endif
-        return score;
-    }
+    if (!move.is_drop()) {
 
 #ifdef RUTO_ORDERING_STATS
-    ++stats.non_drop_moves;
+        ++stats.non_drop_moves;
 #endif
-    const Piece moving = position.board_[move.from];
-    const Piece target = position.board_[move.to];
-#ifndef RUTO_DISABLE_CAPTURE_ORDERING
-    if (target.type() != Empty) {
-        // 捕獲手は大きく加点し、価値の高い駒を安い駒で取るほど上に来る。
-        quiet = false;
-        score += CAPTURE_SCORE;
-        score += ordering_piece_value(target.type()) * 16;
-        score -= ordering_piece_value(moving.type());
-#ifdef RUTO_ORDERING_STATS
-        ++stats.capture_hits;
-#endif
-    }
-#else
-    if (target.type() != Empty) {
-        quiet = false;
-    }
-#endif
-#ifndef RUTO_DISABLE_PROMOTION_ORDERING
-    if (move.promote) {
-        // 成り手は評価値上の得を見込んで静かな手より優先する。
-        const int gain = ordering_piece_value(ordering_promote(moving.type())) -
-                         ordering_piece_value(moving.type());
-        score += PROMOTION_SCORE + gain;
-#ifdef RUTO_ORDERING_STATS
-        ++stats.promotion_hits;
-#endif
-    }
-#endif
-
-#ifndef RUTO_DISABLE_KILLER_ORDERING
-    if (quiet) {
-        // killer手は同じ深さで以前beta cutを起こした静かな手。
-        bool killer_hit = false;
-        if (killer1 != nullptr) {
-#ifdef RUTO_ORDERING_STATS
-            ++stats.killer_checks;
-#endif
-            killer_hit = same_move(move, *killer1);
-        }
-        if (!killer_hit && killer2 != nullptr) {
-#ifdef RUTO_ORDERING_STATS
-            ++stats.killer_checks;
-#endif
-            killer_hit = same_move(move, *killer2);
-        }
-        if (killer_hit) {
-            score += KILLER_SCORE;
-#ifdef RUTO_ORDERING_STATS
-            ++stats.killer_hits;
-#endif
+        const Piece target = position.board_[move.to];
+        if (target.type() != Empty) {
+            quiet = false;
         }
     }
-#endif
 
 #ifndef RUTO_DISABLE_HISTORY_ORDERING
     if (quiet && history != nullptr) {

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 
 namespace ruto {
 
@@ -52,13 +53,10 @@ SearchResult Searcher::search(
 ) {
     const auto started = std::chrono::steady_clock::now();
     const int max_depth = std::max(1, depth);
-    // 探索ごとに時間管理、killer、historyを初期化する。
+    // 探索ごとに時間管理とhistoryを初期化する。
     timed_search_ = time_limit_ms > 0;
     stopped_ = false;
     time_check_countdown_ = TIME_CHECK_INTERVAL;
-    for (auto& slots : killer_valid_) {
-        slots.fill(false);
-    }
     for (auto& side_history : history_) {
         for (auto& from_history : side_history) {
             from_history.fill(0);
@@ -73,6 +71,7 @@ SearchResult Searcher::search(
     Move previous_best;
     bool has_previous_best = false;
     int total_nodes = 0;
+    int total_qnodes = 0;
     for (int current_depth = 1; current_depth <= max_depth; ++current_depth) {
         // 反復深化。浅い探索の最善手を次の深さで優先して探索する。
         if (should_stop()) {
@@ -92,7 +91,10 @@ SearchResult Searcher::search(
             &current_best
         );
         total_nodes += current.nodes;
+        total_qnodes += current.qnodes;
         current.nodes = total_nodes;
+        current.qnodes = total_qnodes;
+        current.total_nodes = current.nodes + current.qnodes;
         current.elapsed_ms = elapsed_ms_since(started);
         if (stopped_) {
             break;
@@ -117,6 +119,8 @@ SearchResult Searcher::search(
         Move fallback_best;
         SearchResult fallback = search_depth(position, 1, nullptr, &fallback_best);
         fallback.nodes += total_nodes;
+        fallback.qnodes += total_qnodes;
+        fallback.total_nodes = fallback.nodes + fallback.qnodes;
         fallback.elapsed_ms = elapsed_ms_since(started);
         if (on_info) {
             on_info(fallback);
@@ -136,8 +140,11 @@ SearchResult Searcher::search_depth(const Position& position, int depth,
     SearchResult result;
     result.depth = search_depth;
     result.nodes = 0;
+    result.qnodes = 0;
+    result.total_nodes = 0;
 
     nodes_ = 0;
+    qnodes_ = 0;
     int best_score = -INF;
     int alpha = -INF;
     const int beta = INF;
@@ -150,7 +157,7 @@ SearchResult Searcher::search_depth(const Position& position, int depth,
 #ifdef RUTO_DISABLE_PREVIOUS_BEST_ORDERING
     root_preferred_move = nullptr;
 #endif
-    MovePicker picker(root, root_preferred_move, nullptr, nullptr, &history_);
+    MovePicker picker(root, root_preferred_move, &history_);
 #ifdef RUTO_SEARCH_PROFILE
     search_profile_data.picker_build_ns += profile_elapsed_ns(picker_started);
     ++search_profile_data.picker_builds;
@@ -199,7 +206,9 @@ SearchResult Searcher::search_depth(const Position& position, int depth,
             // 自分の手で相手の合法手がなくなれば詰みとして高評価。
             score = MATE_SCORE;
         } else {
-            score = -negamax(root, search_depth - 1, -beta, -alpha, 1);
+            const bool child_in_check = move_gives_check_after_make(root, move);
+            score = -negamax(root, search_depth - 1, -beta, -alpha, 1,
+                             true, child_in_check);
         }
 #ifdef RUTO_SEARCH_PROFILE
         const auto unmake_started = std::chrono::steady_clock::now();
@@ -227,16 +236,21 @@ SearchResult Searcher::search_depth(const Position& position, int depth,
 
     if (!searched) {
         result.score = -MATE_SCORE;
+        result.qnodes = qnodes_;
+        result.total_nodes = result.nodes + result.qnodes;
         result.elapsed_ms = 1;
         return result;
     }
 
     result.score = best_score;
     result.nodes = nodes_;
+    result.qnodes = qnodes_;
+    result.total_nodes = result.nodes + result.qnodes;
     return result;
 }
 
-int Searcher::negamax(Position& position, int depth, int alpha, int beta, int ply) {
+int Searcher::negamax(Position& position, int depth, int alpha, int beta, int ply,
+                      bool in_check_known, bool in_check) {
     // negamaxは「手番側から見た最大化問題」に統一したalpha-beta探索。
     ++nodes_;
 #ifdef RUTO_SEARCH_PROFILE
@@ -249,11 +263,22 @@ int Searcher::negamax(Position& position, int depth, int alpha, int beta, int pl
     }
 
     if (depth <= 0) {
-        // 葉では現在の簡易評価(駒得)を手番側視点で返す。
+#ifdef RUTO_DISABLE_QUIESCENCE
 #ifdef RUTO_SEARCH_PROFILE
         ++search_profile_data.leaf_nodes;
 #endif
         return score_for_side_to_move(position);
+#else
+#ifdef RUTO_SEARCH_PROFILE
+        const auto quiescence_started = std::chrono::steady_clock::now();
+        const int score = quiescence(position, alpha, beta, ply, in_check_known, in_check);
+        search_profile_data.quiescence_root_ns += profile_elapsed_ns(quiescence_started);
+        ++search_profile_data.quiescence_root_calls;
+        return score;
+#else
+        return quiescence(position, alpha, beta, ply, in_check_known, in_check);
+#endif
+#endif
     }
 
     const int original_alpha = alpha;
@@ -320,7 +345,9 @@ int Searcher::negamax(Position& position, int depth, int alpha, int beta, int pl
             if (made) {
                 ++searched_moves;
                 searched = true;
-                const int score = -negamax(position, depth - 1, -beta, -alpha, ply + 1);
+                const bool child_in_check = move_gives_check_after_make(position, *tt_move);
+                const int score = -negamax(position, depth - 1, -beta, -alpha, ply + 1,
+                                           true, child_in_check);
 #ifdef RUTO_SEARCH_PROFILE
                 const auto unmake_started = std::chrono::steady_clock::now();
                 position.unmake_move(*tt_move, undo);
@@ -349,9 +376,6 @@ int Searcher::negamax(Position& position, int depth, int alpha, int beta, int pl
                     search_profile_data.depth_searched_moves[depth_bucket] += searched_moves;
 #endif
                     if (is_quiet_move(position, *tt_move)) {
-#ifndef RUTO_DISABLE_KILLER_ORDERING
-                        store_killer(ply, *tt_move);
-#endif
 #ifndef RUTO_DISABLE_HISTORY_ORDERING
                         update_history(position, *tt_move, depth);
 #endif
@@ -368,8 +392,6 @@ int Searcher::negamax(Position& position, int depth, int alpha, int beta, int pl
     MovePicker picker(
         position,
         excluded_move == nullptr ? tt_move : nullptr,
-        use_quiet_ordering ? killer_at(ply, 0) : nullptr,
-        use_quiet_ordering ? killer_at(ply, 1) : nullptr,
         use_quiet_ordering ? &history_ : nullptr,
         true,
         excluded_move
@@ -414,7 +436,9 @@ int Searcher::negamax(Position& position, int depth, int alpha, int beta, int pl
 
         ++searched_moves;
         searched = true;
-        const int score = -negamax(position, depth - 1, -beta, -alpha, ply + 1);
+        const bool child_in_check = move_gives_check_after_make(position, move);
+        const int score = -negamax(position, depth - 1, -beta, -alpha, ply + 1,
+                                   true, child_in_check);
 #ifdef RUTO_SEARCH_PROFILE
         const auto unmake_started = std::chrono::steady_clock::now();
         position.unmake_move(move, undo);
@@ -446,9 +470,6 @@ int Searcher::negamax(Position& position, int depth, int alpha, int beta, int pl
 #endif
             if (is_quiet_move(position, move)) {
                 // 枝刈りを起こした静かな手は、今後も先に試す価値がある。
-#ifndef RUTO_DISABLE_KILLER_ORDERING
-                store_killer(ply, move);
-#endif
 #ifndef RUTO_DISABLE_HISTORY_ORDERING
                 update_history(position, move, depth);
 #endif
@@ -503,6 +524,51 @@ bool Searcher::should_stop() {
     time_check_countdown_ = TIME_CHECK_INTERVAL;
     stopped_ = std::chrono::steady_clock::now() >= deadline_;
     return stopped_;
+}
+
+bool Searcher::move_gives_check_after_make(const Position& position, const Move& move) const {
+    // make_move後の局面で、直前の手が相手玉へ直接王手または空き王手をかけたかを見る。
+    const Color defender = position.side_to_move();
+    const Color attacker = defender == Black ? White : Black;
+    const int king = position.king_square(defender);
+    if (king < 0 || move.to < 0 || move.to >= 81) {
+        return false;
+    }
+
+    const Piece moved = position.board_[move.to];
+    if (moved.type() != Empty && moved.color() == attacker &&
+        position.attacks_square_from(move.to, moved, king)) {
+        return true;
+    }
+    if (move.is_drop() || move.from < 0 || move.from >= 81) {
+        return false;
+    }
+
+    const int king_file = king % 9;
+    const int king_rank = king / 9;
+    const int from_file = move.from % 9;
+    const int from_rank = move.from / 9;
+    const int file_delta = from_file - king_file;
+    const int rank_delta = from_rank - king_rank;
+    if (!(file_delta == 0 || rank_delta == 0 || std::abs(file_delta) == std::abs(rank_delta))) {
+        return false;
+    }
+
+    const int step_file = (file_delta > 0) - (file_delta < 0);
+    const int step_rank = (rank_delta > 0) - (rank_delta < 0);
+    int file = king_file + step_file;
+    int rank = king_rank + step_rank;
+    while (position.is_inside(file, rank)) {
+        const int square = rank * 9 + file;
+        const Piece piece = position.board_[square];
+        if (piece.type() != Empty) {
+            return piece.color() == attacker &&
+                   position.is_pin_slider(piece.type(), attacker, step_file, step_rank);
+        }
+        file += step_file;
+        rank += step_rank;
+    }
+    return false;
 }
 
 int Searcher::score_for_side_to_move(const Position& position) const {
