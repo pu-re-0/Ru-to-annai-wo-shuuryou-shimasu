@@ -106,7 +106,7 @@ private:
                                               const Move& move);
     SearchResult search_depth(const Position& position, int depth,
                               const Move* preferred_move, Move* best_move);
-    void update_history(const Position& position, const Move& move, int depth);
+    void update_history(const Position& position, const Move& move, int bonus);
 #ifdef RUTO_SEARCH_PROFILE
     void profile_count_searched_move_outcome(const Position& position, const Move& move,
                                              int score, int old_alpha, int beta,

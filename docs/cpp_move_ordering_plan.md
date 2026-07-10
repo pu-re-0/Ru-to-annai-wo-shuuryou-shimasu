@@ -63,7 +63,9 @@ tactical / 通常 quiet                  0
 
 ## history
 
-quiet move で beta cutoff した手だけを対象にする。
+quiet move で beta cutoff した手へ `depth²` を加点し、その手より先に探索して
+探索直前の alpha を改善できなかった quiet move へ `depth` を減点する。
+値は `0..50,000` に収める。
 drop は捕獲でも成りでもないため quiet move として扱う。
 
 浅い局面では費用対効果が落ちるため、`negamax()` の `depth <= 1` では history ordering を無効化する。

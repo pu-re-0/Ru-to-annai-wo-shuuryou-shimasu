@@ -368,6 +368,10 @@ int Searcher::negamax(Position& position, int depth, int alpha, int beta, int pl
     int searched_moves = 0;
     const bool use_quiet_ordering = depth > 1;
     const Move* excluded_move = nullptr;
+#ifndef RUTO_DISABLE_HISTORY_ORDERING
+    // quiet cutoff時に、それより先に読んで失敗したquiet手だけを減点する。
+    std::vector<Move> failed_quiet_moves;
+#endif
     if (tt_move != nullptr) {
         // TT手は最優先で1手だけ試す。beta cutできればMovePicker構築と全疑似合法手生成を避けられる。
         const Position::KingSafety safety = position.king_safety(position.side_to_move());
@@ -388,6 +392,7 @@ int Searcher::negamax(Position& position, int depth, int alpha, int beta, int pl
             const bool made = position.make_move(*tt_move, undo);
 #endif
             if (made) {
+                const int alpha_before_search = alpha;
                 ++searched_moves;
                 searched = true;
                 const bool child_in_check = move_gives_check_after_make(position, *tt_move);
@@ -427,12 +432,17 @@ int Searcher::negamax(Position& position, int depth, int alpha, int beta, int pl
 #endif
                     if (is_quiet_move(position, *tt_move)) {
 #ifndef RUTO_DISABLE_HISTORY_ORDERING
-                        update_history(position, *tt_move, depth);
+                        update_history(position, *tt_move, depth * depth);
 #endif
                     }
                     store_tt(tt_key, depth, best, TTLowerBound, &best_move);
                     return best;
                 }
+#ifndef RUTO_DISABLE_HISTORY_ORDERING
+                if (score <= alpha_before_search && is_quiet_move(position, *tt_move)) {
+                    failed_quiet_moves.push_back(*tt_move);
+                }
+#endif
             }
         }
     }
@@ -484,6 +494,7 @@ int Searcher::negamax(Position& position, int depth, int alpha, int beta, int pl
         }
 #endif
 
+        const int alpha_before_search = alpha;
         ++searched_moves;
         searched = true;
         const bool child_in_check = move_gives_check_after_make(position, move);
@@ -549,11 +560,20 @@ int Searcher::negamax(Position& position, int depth, int alpha, int beta, int pl
             if (is_quiet_move(position, move)) {
                 // 枝刈りを起こした静かな手は、今後も先に試す価値がある。
 #ifndef RUTO_DISABLE_HISTORY_ORDERING
-                update_history(position, move, depth);
+                const int bonus = depth * depth;
+                for (const Move& failed_move : failed_quiet_moves) {
+                    update_history(position, failed_move, -depth);
+                }
+                update_history(position, move, bonus);
 #endif
             }
             break;
         }
+#ifndef RUTO_DISABLE_HISTORY_ORDERING
+        if (score <= alpha_before_search && is_quiet_move(position, move)) {
+            failed_quiet_moves.push_back(move);
+        }
+#endif
     }
 
 #ifdef RUTO_SEARCH_PROFILE

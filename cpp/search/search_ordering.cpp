@@ -4,15 +4,15 @@
 
 namespace ruto {
 
-void Searcher::update_history(const Position& position, const Move& move, int depth) {
-    // 深い探索で枝刈りした静かな手ほどhistory値を大きく増やす。
+void Searcher::update_history(const Position& position, const Move& move, int bonus) {
+    // cutoff手は加点し、それより先に失敗したquiet手は同じ尺度で減点する。
 #ifdef RUTO_ORDERING_STATS
     count_history_update();
 #endif
     const int side = static_cast<int>(position.side_to_move());
     const int from = history_from_index(move);
     int& value = history_[side][from][move.to];
-    value = std::min(50'000, value + depth * depth);
+    value = std::clamp(value + bonus, 0, 50'000);
 }
 
 bool Searcher::is_quiet_move(const Position& position, const Move& move) const {
