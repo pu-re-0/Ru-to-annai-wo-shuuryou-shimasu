@@ -31,6 +31,7 @@ int profile_depth_bucket(int depth) {
     }
     return std::min(depth, SearchProfileDepthBuckets - 1);
 }
+
 #endif
 
 int elapsed_ms_since(std::chrono::steady_clock::time_point started) {
@@ -111,16 +112,19 @@ SearchResult Searcher::search(
     }
 
     if (best_result.bestmove == "resign") {
-        // 時間切れなどで深さ1も完了していない場合、最低限1手だけ探して返す。
-        ++tt_generation_;
-        if (tt_generation_ == 0) {
-            tt_generation_ = 1;
+        // deadline超過後の再探索は即停止するため、緊急時は合法手を直接返す。
+        SearchResult fallback;
+        Position fallback_position = position;
+        const MoveList legal_moves = fallback_position.generate_legal_moves();
+        if (!legal_moves.empty()) {
+            fallback.bestmove = fallback_position.move_to_usi(legal_moves.moves[0]);
+            fallback.score = 0;
+        } else {
+            fallback.score = -MATE_SCORE;
         }
-        Move fallback_best;
-        SearchResult fallback = search_depth(position, 1, nullptr, &fallback_best);
-        fallback.nodes += total_nodes;
-        fallback.qnodes += total_qnodes;
-        fallback.total_nodes = fallback.nodes + fallback.qnodes;
+        fallback.nodes = total_nodes;
+        fallback.qnodes = total_qnodes;
+        fallback.total_nodes = total_nodes + total_qnodes;
         fallback.elapsed_ms = elapsed_ms_since(started);
         if (on_info) {
             on_info(fallback);
@@ -249,6 +253,47 @@ SearchResult Searcher::search_depth(const Position& position, int depth,
     return result;
 }
 
+#ifdef RUTO_SEARCH_PROFILE
+void Searcher::profile_count_non_improving_kind(const Position& position, const Move& move) {
+    if (move.is_drop()) {
+        ++search_profile_data.normal_non_improving_drop_moves;
+        return;
+    }
+    if (move.promote) {
+        ++search_profile_data.normal_non_improving_promote_moves;
+        return;
+    }
+    if (move.to >= 0 && move.to < 81 && position.board_[move.to].type() != Empty) {
+        ++search_profile_data.normal_non_improving_capture_moves;
+        return;
+    }
+    ++search_profile_data.normal_non_improving_quiet_moves;
+}
+
+void Searcher::profile_count_searched_move_outcome(
+    const Position& position,
+    const Move& move,
+    int score,
+    int old_alpha,
+    int beta,
+    int depth_bucket
+) {
+    // A searched move is "non-improving" when it neither raises alpha nor
+    // causes a beta cutoff. These are the read-but-unhelpful moves for tuning.
+    if (score >= beta) {
+        ++search_profile_data.normal_searched_cutoff_moves;
+        ++search_profile_data.depth_searched_cutoff_moves[depth_bucket];
+    } else if (score > old_alpha) {
+        ++search_profile_data.normal_searched_improving_moves;
+        ++search_profile_data.depth_searched_improving_moves[depth_bucket];
+    } else {
+        ++search_profile_data.normal_searched_non_improving_moves;
+        ++search_profile_data.depth_searched_non_improving_moves[depth_bucket];
+        profile_count_non_improving_kind(position, move);
+    }
+}
+#endif
+
 int Searcher::negamax(Position& position, int depth, int alpha, int beta, int ply,
                       bool in_check_known, bool in_check) {
     // negamaxは「手番側から見た最大化問題」に統一したalpha-beta探索。
@@ -363,6 +408,11 @@ int Searcher::negamax(Position& position, int depth, int alpha, int beta, int pl
                 best = score;
                 best_move = *tt_move;
                 has_best_move = true;
+#ifdef RUTO_SEARCH_PROFILE
+                profile_count_searched_move_outcome(
+                    position, *tt_move, score, alpha, beta, depth_bucket
+                );
+#endif
                 if (score > alpha) {
                     alpha = score;
                 }
@@ -437,8 +487,30 @@ int Searcher::negamax(Position& position, int depth, int alpha, int beta, int pl
         ++searched_moves;
         searched = true;
         const bool child_in_check = move_gives_check_after_make(position, move);
-        const int score = -negamax(position, depth - 1, -beta, -alpha, ply + 1,
-                                   true, child_in_check);
+        int score;
+#ifdef RUTO_DISABLE_PVS
+        score = -negamax(position, depth - 1, -beta, -alpha, ply + 1,
+                         true, child_in_check);
+#else
+        if (searched_moves == 1) {
+            score = -negamax(position, depth - 1, -beta, -alpha, ply + 1,
+                             true, child_in_check);
+        } else {
+            // 2手目以降はalphaを超える可能性だけを先に安く確認する。
+#ifdef RUTO_SEARCH_PROFILE
+            ++search_profile_data.pvs_null_window_searches;
+#endif
+            score = -negamax(position, depth - 1, -alpha - 1, -alpha, ply + 1,
+                             true, child_in_check);
+            if (!stopped_ && score > alpha && score < beta) {
+#ifdef RUTO_SEARCH_PROFILE
+                ++search_profile_data.pvs_researches;
+#endif
+                score = -negamax(position, depth - 1, -beta, -alpha, ply + 1,
+                                 true, child_in_check);
+            }
+        }
+#endif
 #ifdef RUTO_SEARCH_PROFILE
         const auto unmake_started = std::chrono::steady_clock::now();
         position.unmake_move(move, undo);
@@ -455,6 +527,11 @@ int Searcher::negamax(Position& position, int depth, int alpha, int beta, int pl
             best_move = move;
             has_best_move = true;
         }
+#ifdef RUTO_SEARCH_PROFILE
+        profile_count_searched_move_outcome(
+            position, move, score, alpha, beta, depth_bucket
+        );
+#endif
         if (score > alpha) {
             alpha = score;
         }

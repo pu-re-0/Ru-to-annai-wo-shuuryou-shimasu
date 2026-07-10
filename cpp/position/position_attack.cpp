@@ -404,6 +404,34 @@ bool Position::attacks_square_from(int from, Piece piece, int target) const {
     }
 }
 
+bool Position::move_gives_direct_check(const Move& move) const {
+    // Ordering用の軽い直接王手判定。合法性や空き王手は後段の探索で扱う。
+    const int target_king = king_square(opposite(side_to_move_));
+    if (target_king < 0 || move.to < 0 || move.to >= 81) {
+        return false;
+    }
+
+    if (move.is_drop()) {
+        return attacks_square_from(move.to, Piece{side_to_move_, move.drop_type}, target_king);
+    }
+    if (move.from < 0 || move.from >= 81) {
+        return false;
+    }
+
+    Piece moving = board_[move.from];
+    if (moving.type() == Empty || moving.color() != side_to_move_) {
+        return false;
+    }
+    if (move.promote) {
+        moving.set_type(promote(moving.type()));
+    }
+
+    Position child = *this;
+    child.board_[move.from] = Piece{};
+    child.board_[move.to] = moving;
+    return child.attacks_square_from(move.to, moving, target_king);
+}
+
 bool Position::attacks_step(int from, int target, int file_delta, int rank_delta) const {
     // 1マス利きの駒が指定差分でtargetに届くかを見る。
     const int file = from % 9 + file_delta;

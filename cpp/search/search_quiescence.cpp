@@ -99,7 +99,11 @@ int Searcher::quiescence(Position& position, int alpha, int beta, int ply,
         }
 #endif
     } else {
+#ifndef RUTO_DISABLE_EVASION_GENERATION
+        MoveList pseudo_moves = position.generate_evasion_pseudo_legal_moves();
+#else
         MoveList pseudo_moves = position.generate_pseudo_legal_moves();
+#endif
 #ifdef RUTO_SEARCH_PROFILE
         search_profile_data.quiescence_tactical_generated += pseudo_moves.count;
 #endif

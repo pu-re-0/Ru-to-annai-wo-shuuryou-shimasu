@@ -390,6 +390,98 @@ MoveList Position::generate_quiet_pseudo_legal_moves() const {
     return moves;
 }
 
+MoveList Position::generate_evasion_pseudo_legal_moves() const {
+#ifdef RUTO_SEARCH_PROFILE
+    const auto pseudo_started = std::chrono::steady_clock::now();
+#endif
+    MoveList moves;
+    const Color defender = side_to_move_;
+    const Color attacker = opposite(defender);
+    const int king = king_square(defender);
+    if (king < 0) {
+        return moves;
+    }
+
+    const int king_file = king % 9;
+    const int king_rank = king / 9;
+    add_step_move(moves, king, -1, -1);
+    add_step_move(moves, king, -1, 0);
+    add_step_move(moves, king, -1, 1);
+    add_step_move(moves, king, 0, -1);
+    add_step_move(moves, king, 0, 1);
+    add_step_move(moves, king, 1, -1);
+    add_step_move(moves, king, 1, 0);
+    add_step_move(moves, king, 1, 1);
+
+    std::array<std::int8_t, 2> checkers{};
+    int checker_count = 0;
+    for (int square = 0; square < 81; ++square) {
+        const Piece piece = board_[square];
+        if (piece.type() == Empty || piece.color() != attacker) {
+            continue;
+        }
+        if (!attacks_square_from(square, piece, king)) {
+            continue;
+        }
+        if (checker_count < static_cast<int>(checkers.size())) {
+            checkers[checker_count] = static_cast<std::int8_t>(square);
+        }
+        ++checker_count;
+    }
+
+    if (checker_count != 1) {
+#ifdef RUTO_SEARCH_PROFILE
+        movegen_profile_data.pseudo_ns += profile_elapsed_ns(pseudo_started);
+        ++movegen_profile_data.pseudo_calls;
+        movegen_profile_data.pseudo_moves += moves.count;
+#endif
+        return moves;
+    }
+
+    std::array<bool, 81> response_squares{};
+    const int checker = checkers[0];
+    response_squares[checker] = true;
+    const int checker_file = checker % 9;
+    const int checker_rank = checker / 9;
+    const int file_delta = (checker_file > king_file) - (checker_file < king_file);
+    const int rank_delta = (checker_rank > king_rank) - (checker_rank < king_rank);
+    const Piece checker_piece = board_[checker];
+    const bool slider_check =
+        (file_delta != 0 || rank_delta != 0) &&
+        is_pin_slider(checker_piece.type(), checker_piece.color(), file_delta, rank_delta);
+    if (slider_check) {
+        int file = king_file + file_delta;
+        int rank = king_rank + rank_delta;
+        while (is_inside(file, rank)) {
+            const int square = rank * 9 + file;
+            if (square == checker) {
+                break;
+            }
+            response_squares[square] = true;
+            file += file_delta;
+            rank += rank_delta;
+        }
+    }
+
+    for (int square = 0; square < 81; ++square) {
+        const Piece piece = board_[square];
+        if (piece.type() == Empty || piece.color() != defender || piece.type() == King) {
+            continue;
+        }
+        add_evasion_piece_moves(moves, square, response_squares);
+    }
+    if (slider_check) {
+        add_evasion_drop_moves(moves, response_squares);
+    }
+
+#ifdef RUTO_SEARCH_PROFILE
+    movegen_profile_data.pseudo_ns += profile_elapsed_ns(pseudo_started);
+    ++movegen_profile_data.pseudo_calls;
+    movegen_profile_data.pseudo_moves += moves.count;
+#endif
+    return moves;
+}
+
 void Position::generate_quiet_pseudo_legal_moves_from_squares(
     MoveList& moves,
     const std::array<std::int8_t, 81>& piece_squares,
@@ -496,8 +588,6 @@ MoveList Position::generate_legal_moves(bool enforce_pawn_drop_mate) {
     ++movegen_profile_data.legal_calls;
 #endif
     MoveList legal_moves;
-    // まず王手放置などを含む疑似合法手を作り、後段で反則を落とす。
-    const auto pseudo_moves = generate_pseudo_legal_moves();
 #ifdef RUTO_SEARCH_PROFILE
     const auto safety_started = std::chrono::steady_clock::now();
 #endif
@@ -506,6 +596,12 @@ MoveList Position::generate_legal_moves(bool enforce_pawn_drop_mate) {
     movegen_profile_data.king_safety_ns += profile_elapsed_ns(safety_started);
     ++movegen_profile_data.king_safety_calls;
 #endif
+    // まず王手放置などを含む疑似合法手を作り、後段で反則を落とす。
+    const auto pseudo_moves =
+#ifndef RUTO_DISABLE_EVASION_GENERATION
+        safety.in_check ? generate_evasion_pseudo_legal_moves() :
+#endif
+        generate_pseudo_legal_moves();
 
     for (int i = 0; i < pseudo_moves.count; ++i) {
         const Move& move = pseudo_moves.moves[i];
@@ -893,6 +989,155 @@ void Position::add_quiet_move(MoveList& moves, int from, int to) const {
         return;
     }
     moves.push(Move{from, to, Empty, false});
+}
+
+void Position::add_evasion_piece_moves(MoveList& moves, int from,
+                                       const std::array<bool, 81>& response_squares) const {
+    // 王手中は王以外の手を「王手駒を取る」「利きを遮る」候補だけに絞る。
+    const Piece piece = board_[from];
+    const int forward = piece.color() == Black ? -1 : 1;
+    switch (piece.type()) {
+        case Pawn:
+            add_evasion_step_move(moves, from, 0, forward, response_squares);
+            break;
+        case Lance:
+            add_evasion_slide_moves(moves, from, 0, forward, response_squares);
+            break;
+        case Knight:
+            add_evasion_step_move(moves, from, -1, forward * 2, response_squares);
+            add_evasion_step_move(moves, from, 1, forward * 2, response_squares);
+            break;
+        case Silver:
+            add_evasion_step_move(moves, from, -1, forward, response_squares);
+            add_evasion_step_move(moves, from, 0, forward, response_squares);
+            add_evasion_step_move(moves, from, 1, forward, response_squares);
+            add_evasion_step_move(moves, from, -1, -forward, response_squares);
+            add_evasion_step_move(moves, from, 1, -forward, response_squares);
+            break;
+        case Gold:
+        case PromPawn:
+        case PromLance:
+        case PromKnight:
+        case PromSilver:
+            add_evasion_step_move(moves, from, -1, forward, response_squares);
+            add_evasion_step_move(moves, from, 0, forward, response_squares);
+            add_evasion_step_move(moves, from, 1, forward, response_squares);
+            add_evasion_step_move(moves, from, -1, 0, response_squares);
+            add_evasion_step_move(moves, from, 1, 0, response_squares);
+            add_evasion_step_move(moves, from, 0, -forward, response_squares);
+            break;
+        case Bishop:
+        case PromBishop:
+            add_evasion_slide_moves(moves, from, -1, -1, response_squares);
+            add_evasion_slide_moves(moves, from, -1, 1, response_squares);
+            add_evasion_slide_moves(moves, from, 1, -1, response_squares);
+            add_evasion_slide_moves(moves, from, 1, 1, response_squares);
+            if (piece.type() == PromBishop) {
+                add_evasion_step_move(moves, from, -1, 0, response_squares);
+                add_evasion_step_move(moves, from, 1, 0, response_squares);
+                add_evasion_step_move(moves, from, 0, -1, response_squares);
+                add_evasion_step_move(moves, from, 0, 1, response_squares);
+            }
+            break;
+        case Rook:
+        case PromRook:
+            add_evasion_slide_moves(moves, from, -1, 0, response_squares);
+            add_evasion_slide_moves(moves, from, 1, 0, response_squares);
+            add_evasion_slide_moves(moves, from, 0, -1, response_squares);
+            add_evasion_slide_moves(moves, from, 0, 1, response_squares);
+            if (piece.type() == PromRook) {
+                add_evasion_step_move(moves, from, -1, -1, response_squares);
+                add_evasion_step_move(moves, from, -1, 1, response_squares);
+                add_evasion_step_move(moves, from, 1, -1, response_squares);
+                add_evasion_step_move(moves, from, 1, 1, response_squares);
+            }
+            break;
+        default:
+            break;
+    }
+}
+
+void Position::add_evasion_step_move(MoveList& moves, int from, int file_delta,
+                                     int rank_delta,
+                                     const std::array<bool, 81>& response_squares) const {
+    const int file = from % 9 + file_delta;
+    const int rank = from / 9 + rank_delta;
+    if (!is_inside(file, rank)) {
+        return;
+    }
+    add_evasion_move(moves, from, rank * 9 + file, response_squares);
+}
+
+void Position::add_evasion_slide_moves(MoveList& moves, int from, int file_delta,
+                                       int rank_delta,
+                                       const std::array<bool, 81>& response_squares) const {
+    int file = from % 9 + file_delta;
+    int rank = from / 9 + rank_delta;
+    while (is_inside(file, rank)) {
+        const int to = rank * 9 + file;
+        const Piece target = board_[to];
+        if (target.type() != Empty && target.color() == side_to_move_) {
+            break;
+        }
+        add_evasion_move(moves, from, to, response_squares);
+        if (target.type() != Empty) {
+            break;
+        }
+        file += file_delta;
+        rank += rank_delta;
+    }
+}
+
+void Position::add_evasion_move(MoveList& moves, int from, int to,
+                                const std::array<bool, 81>& response_squares) const {
+    if (!response_squares[to]) {
+        return;
+    }
+    const Piece target = board_[to];
+    if (target.type() != Empty && target.color() == side_to_move_) {
+        return;
+    }
+    add_move_with_optional_promotion(moves, from, to);
+}
+
+void Position::add_evasion_drop_moves(MoveList& moves,
+                                      const std::array<bool, 81>& response_squares) const {
+    const auto& hand = side_to_move_ == Black ? black_hand_ : white_hand_;
+    constexpr PieceType hand_types[] = {Pawn, Lance, Knight, Silver, Gold, Bishop, Rook};
+    bool pawn_file[9] = {};
+    for (int square = 0; square < 81; ++square) {
+        const Piece piece = board_[square];
+        if (piece.color() == side_to_move_ && piece.type() == Pawn) {
+            pawn_file[square % 9] = true;
+        }
+    }
+
+    for (int i = 0; i < 7; ++i) {
+        if (hand[i] <= 0) {
+            continue;
+        }
+        const PieceType type = hand_types[i];
+        for (int to = 0; to < 81; ++to) {
+            if (!response_squares[to] || board_[to].type() != Empty) {
+                continue;
+            }
+            const int rank = to / 9;
+            if ((type == Pawn || type == Lance) &&
+                ((side_to_move_ == Black && rank == 0) ||
+                 (side_to_move_ == White && rank == 8))) {
+                continue;
+            }
+            if (type == Knight &&
+                ((side_to_move_ == Black && rank <= 1) ||
+                 (side_to_move_ == White && rank >= 7))) {
+                continue;
+            }
+            if (type == Pawn && pawn_file[to % 9]) {
+                continue;
+            }
+            moves.push(Move{-1, to, type, false});
+        }
+    }
 }
 
 void Position::add_drop_moves(MoveList& moves) const {

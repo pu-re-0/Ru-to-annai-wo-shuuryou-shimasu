@@ -124,6 +124,7 @@ public:
     MoveList generate_pseudo_legal_moves() const;
     MoveList generate_tactical_pseudo_legal_moves() const;
     MoveList generate_quiet_pseudo_legal_moves() const;
+    MoveList generate_evasion_pseudo_legal_moves() const;
     MoveList generate_legal_moves();
     std::string move_to_usi(const Move& move) const;
 
@@ -186,6 +187,18 @@ private:
         const std::array<std::int8_t, 81>& piece_squares,
         int piece_count
     ) const;
+    void add_evasion_piece_moves(MoveList& moves, int from,
+                                 const std::array<bool, 81>& response_squares) const;
+    void add_evasion_step_move(MoveList& moves, int from, int file_delta,
+                               int rank_delta,
+                               const std::array<bool, 81>& response_squares) const;
+    void add_evasion_slide_moves(MoveList& moves, int from, int file_delta,
+                                 int rank_delta,
+                                 const std::array<bool, 81>& response_squares) const;
+    void add_evasion_move(MoveList& moves, int from, int to,
+                          const std::array<bool, 81>& response_squares) const;
+    void add_evasion_drop_moves(MoveList& moves,
+                                const std::array<bool, 81>& response_squares) const;
     void add_drop_moves(MoveList& moves) const;
     MoveList generate_legal_moves(bool enforce_pawn_drop_mate);
     // 反則・王手・攻撃判定。
@@ -203,6 +216,7 @@ private:
     bool is_in_check(Color color) const;
     bool is_square_attacked(int square, Color by_color) const;
     bool attacks_square_from(int from, Piece piece, int target) const;
+    bool move_gives_direct_check(const Move& move) const;
     bool attacks_step(int from, int target, int file_delta, int rank_delta) const;
     bool attacks_slide(int from, int target, int file_delta, int rank_delta) const;
     int king_square(Color color) const;

@@ -1,4 +1,4 @@
-# C++ Move Ordering / Tuning Log
+# C++ Move Ordering / Tuning Log 1
 
 このファイルは長い測定ログ。通常作業では `docs/cpp_move_ordering_plan.md` を先に読む。
 
@@ -873,6 +873,50 @@ capture_500k_promo_80k_check_700k
 bestmoveは完全には固定しない。
 move orderingは同じdepthを読み切れば原理上は評価を変えないが、時間制限付きでは完了depthが変わるため指し手も変わり得る。
 したがって、まずは `nodes` と到達depthを主指標にし、問題局面の `6g6f` 回避を副指標にする。
+
+## PVS
+
+2026-07-10 に通常探索へ PVS を追加した。
+各ノードの最初の合法手は従来どおり full window で探索し、2手目以降は null window で探索する。
+null window の結果が `alpha < score < beta` の場合だけ full window で再探索する。
+MovePicker前にTT手を探索した場合、そのTT手を1手目として扱う。
+
+標準5局面 depth 6、`warmups=0 repeats=1`:
+
+```text
+                    nodes      qnodes     total_nodes
+RUTO_DISABLE_PVS 1,771,141   1,467,026     3,238,167
+PVS enabled      1,403,481   1,096,442     2,499,923
+change              -20.8%      -25.3%        -22.8%
+```
+
+全5局面でscoreとbestmoveは一致。
+`post_bishop_exchange_bad_66pawn` は `2,722,877 -> 2,016,552 total_nodes`、約25.9%減。
+
+同局面の `RUTO_SEARCH_PROFILE` depth 6:
+
+```text
+null_window_searches=899287
+researches=269
+research_rate=0.000299126
+```
+
+再探索率は約0.030%で、現行orderingでは後続手の大半をnull windowだけで棄却できている。
+
+### depth 1未完了時のresign回避
+
+次のSFENで、合法手があるにもかかわらず `bestmove resign` になったとの報告があった。
+
+```text
+lnsg4s/4k4/p1pp1p3/6pPp/4r4/P8/2PPPPP1P/1pS1G4/LN1GKGSNL b Pr2bnl2p 52
+```
+
+現行バイナリでは合法手31手を確認でき、通常のdepth探索では再現しなかった。
+ただし、depth 1完了前に期限切れとなる経路では、`stopped_` を保持したままfallbackの
+depth 1探索を再実行していたため、fallbackも即停止して `resign` を返し得た。
+
+fallbackでは探索を再実行せず、合法手があればその先頭を直接返すように修正した。
+指定SFENと1ms制限を使うプロトコル回帰テストも追加した。
 
 ## 注意点
 

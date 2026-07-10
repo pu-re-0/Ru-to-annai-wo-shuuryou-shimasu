@@ -8,6 +8,9 @@ namespace ruto {
 namespace {
 
 constexpr int PREFERRED_MOVE_SCORE = 1'000'000;
+#ifdef RUTO_ENABLE_DIRECT_CHECK_ORDERING
+constexpr int DIRECT_CHECK_SCORE = 100'000;
+#endif
 // 通常探索側では静止探索で扱いにくい局面ヒントとquiet historyだけを採点する。
 constexpr int MAX_HISTORY_SCORE = 50'000;
 
@@ -79,9 +82,18 @@ MovePicker::MovePicker(Position& position, const Move* preferred_move,
       legal_filter_(true),
       enforce_pawn_drop_mate_(enforce_pawn_drop_mate),
       lazy_full_generation_(true) {
-    position.generate_tactical_pseudo_legal_moves(
-        generated_moves_, movegen_piece_squares_, movegen_piece_count_
-    );
+#ifndef RUTO_DISABLE_EVASION_GENERATION
+    if (legal_safety_.in_check) {
+        generated_moves_ = position.generate_evasion_pseudo_legal_moves();
+        full_generation_initialized_ = true;
+    } else {
+#endif
+        position.generate_tactical_pseudo_legal_moves(
+            generated_moves_, movegen_piece_squares_, movegen_piece_count_
+        );
+#ifndef RUTO_DISABLE_EVASION_GENERATION
+    }
+#endif
     initialize(position, generated_moves_, preferred_move, history, excluded_move);
 }
 
@@ -634,6 +646,12 @@ int MovePicker::score_move(const Position& position, const Move& move,
 #ifdef RUTO_ORDERING_STATS
         ++stats.preferred_checks;
 #endif
+    }
+#endif
+
+#ifdef RUTO_ENABLE_DIRECT_CHECK_ORDERING
+    if (position.move_gives_direct_check(move)) {
+        score += DIRECT_CHECK_SCORE;
     }
 #endif
 

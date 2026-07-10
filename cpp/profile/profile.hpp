@@ -45,6 +45,15 @@ struct SearchProfile {
     long long normal_unconsidered_promote_moves = 0;
     long long normal_unconsidered_capture_moves = 0;
     long long normal_unconsidered_quiet_moves = 0;
+    long long normal_searched_improving_moves = 0;
+    long long normal_searched_cutoff_moves = 0;
+    long long normal_searched_non_improving_moves = 0;
+    long long normal_non_improving_drop_moves = 0;
+    long long normal_non_improving_promote_moves = 0;
+    long long normal_non_improving_capture_moves = 0;
+    long long normal_non_improving_quiet_moves = 0;
+    long long pvs_null_window_searches = 0;
+    long long pvs_researches = 0;
     std::vector<std::string> normal_illegal_samples;
     std::vector<std::string> normal_unconsidered_samples;
     long long quiescence_root_calls = 0;
@@ -80,6 +89,9 @@ struct SearchProfile {
     std::array<long long, SearchProfileDepthBuckets> depth_no_legal_nodes{};
     std::array<long long, SearchProfileDepthBuckets> depth_beta_cutoffs{};
     std::array<long long, SearchProfileDepthBuckets> depth_first_move_beta_cutoffs{};
+    std::array<long long, SearchProfileDepthBuckets> depth_searched_improving_moves{};
+    std::array<long long, SearchProfileDepthBuckets> depth_searched_cutoff_moves{};
+    std::array<long long, SearchProfileDepthBuckets> depth_searched_non_improving_moves{};
 };
 
 // MovegenProfile measures legal move generation internals.

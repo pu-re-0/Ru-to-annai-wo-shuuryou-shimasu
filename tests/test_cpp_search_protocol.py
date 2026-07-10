@@ -118,6 +118,24 @@ class CppSearchProtocolTest(unittest.TestCase):
         self.assertEqual(process.returncode, 0, process.stderr)
         self.assertRegex(process.stdout, r"bestmove [1-9][a-i][1-9][a-i]\+?")
 
+    def test_search_does_not_resign_with_legal_moves_in_reported_position(self) -> None:
+        process = self.run_cpp_search([
+            (
+                "position sfen "
+                "lnsg4s/4k4/p1pp1p3/6pPp/4r4/P8/2PPPPP1P/1pS1G4/"
+                "LN1GKGSNL b Pr2bnl2p 52"
+            ),
+            "go depth 3 movetime 1",
+            "quit",
+        ])
+
+        self.assertEqual(process.returncode, 0, process.stderr)
+        self.assertNotIn("bestmove resign", process.stdout)
+        self.assertRegex(
+            process.stdout,
+            r"bestmove ([1-9][a-i][1-9][a-i]\+?|[PLNSGBR]\*[1-9][a-i])",
+        )
+
     def test_depth_one_search_reports_score(self) -> None:
         process = self.run_cpp_search([
             "position startpos moves 7g7f 3c3d",

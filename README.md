@@ -44,5 +44,5 @@ printf 'position startpos\ngo depth 3\nquit\n' | ./cpp_search
 - `docs/detail/cpp_search_reference.md`: C++探索実装の詳細リファレンス
 - `docs/detail/cpp_search_cost_investigation.md`: C++探索部のコスト調査メモ
 - `docs/cpp_move_ordering_plan.md`: move ordering の現状サマリ
-- `docs/detail/cpp_move_ordering_tuning_log.md`: move ordering / TT / movegen の測定ログ
+- `docs/detail/cpp_move_ordering_tuning_log2.md`: move ordering / TT / movegen の測定ログ
 - `docs/testing_environment.md`: Windows / WSL テスト環境

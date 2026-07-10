@@ -445,6 +445,30 @@ void print_search_profile(const Position& position, int depth) {
                         profile.normal_considered_moves
                   : 0.0)
               << std::endl;
+    std::cout << "info string normal_searched_waste_summary"
+              << " searched=" << profile.searched_moves
+              << " improving=" << profile.normal_searched_improving_moves
+              << " cutoff=" << profile.normal_searched_cutoff_moves
+              << " non_improving=" << profile.normal_searched_non_improving_moves
+              << " non_improving_rate="
+              << (profile.searched_moves > 0
+                  ? static_cast<double>(profile.normal_searched_non_improving_moves) /
+                        profile.searched_moves
+                  : 0.0)
+              << " non_improving_quiet=" << profile.normal_non_improving_quiet_moves
+              << " non_improving_drop=" << profile.normal_non_improving_drop_moves
+              << " non_improving_capture=" << profile.normal_non_improving_capture_moves
+              << " non_improving_promote=" << profile.normal_non_improving_promote_moves
+              << std::endl;
+    std::cout << "info string pvs_summary"
+              << " null_window_searches=" << profile.pvs_null_window_searches
+              << " researches=" << profile.pvs_researches
+              << " research_rate="
+              << (profile.pvs_null_window_searches > 0
+                  ? static_cast<double>(profile.pvs_researches) /
+                        profile.pvs_null_window_searches
+                  : 0.0)
+              << std::endl;
     for (const std::string& move : profile.normal_unconsidered_samples) {
         std::cout << "info string normal_unconsidered_sample move=" << move << std::endl;
     }
@@ -497,6 +521,18 @@ void print_search_profile(const Position& position, int depth) {
                   << " searched_moves=" << searched_moves
                   << " avg_searched_moves="
                   << (nodes > 0 ? static_cast<double>(searched_moves) / nodes : 0.0)
+                  << " improving_moves="
+                  << profile.depth_searched_improving_moves[depth_bucket]
+                  << " cutoff_moves="
+                  << profile.depth_searched_cutoff_moves[depth_bucket]
+                  << " non_improving_moves="
+                  << profile.depth_searched_non_improving_moves[depth_bucket]
+                  << " non_improving_rate="
+                  << (searched_moves > 0
+                      ? static_cast<double>(
+                            profile.depth_searched_non_improving_moves[depth_bucket]
+                        ) / searched_moves
+                      : 0.0)
                   << " beta_cutoffs=" << cutoffs
                   << " beta_cutoff_rate="
                   << (nodes > 0 ? static_cast<double>(cutoffs) / nodes : 0.0)

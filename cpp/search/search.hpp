@@ -107,6 +107,12 @@ private:
     SearchResult search_depth(const Position& position, int depth,
                               const Move* preferred_move, Move* best_move);
     void update_history(const Position& position, const Move& move, int depth);
+#ifdef RUTO_SEARCH_PROFILE
+    void profile_count_searched_move_outcome(const Position& position, const Move& move,
+                                             int score, int old_alpha, int beta,
+                                             int depth_bucket);
+    void profile_count_non_improving_kind(const Position& position, const Move& move);
+#endif
     std::uint64_t hash_position(const Position& position) const;
     const TranspositionEntry* probe_tt(std::uint64_t key) const;
     void store_tt(std::uint64_t key, int depth, int score, TranspositionFlag flag,
